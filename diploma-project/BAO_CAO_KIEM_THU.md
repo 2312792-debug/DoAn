@@ -1,116 +1,118 @@
-# Báo cáo kiểm thử — DiplomaRegistry Smart Contract
+# Báo cáo kiểm thử — Hệ thống xác thực văn bằng (Smart Contract + Backend + Frontend)
 
-## Cập nhật quan trọng: định danh văn bằng (diplomaId)
+Cập nhật theo phiên bản mã nguồn hiện tại (có xác thực ví cho API ghi, giới hạn tốc độ, ký số PDF X.509, chữ ký EIP-191 đối chiếu đủ 9 dòng).
 
-Từ bản này, `diplomaId` = hash của `MÃ_SV-MÃ_NGÀNH-NĂM_TỐT_NGHIỆP-LOẠI_VĂN_BẰNG` (trước đó chỉ có `MÃ_SV-MÃ_NGÀNH`). Lý do: 1 sinh viên có thể có nhiều văn bằng (cấp lại, học nhiều hệ/nhiều đợt) — thêm năm tốt nghiệp + loại văn bằng để tránh trùng `diplomaId` giữa các văn bằng khác nhau của cùng 1 sinh viên.
+## Tổng hợp
 
-**Đây là thay đổi ở tầng frontend (hàm `diplomaIdFrom` trong `contract.js`), không cần deploy lại contract.** Nhưng nếu bạn đã lỡ phát hành/cập nhật văn bằng theo quy ước cũ (2 trường) trước khi có bản này, các bản ghi đó vẫn còn nguyên trên chain — chỉ là form hiện tại (4 trường) sẽ tính ra `diplomaId` khác, không tìm thấy chúng nữa. Nếu cần tiếp tục dùng, phát hành lại bằng form mới là cách đơn giản nhất (không tốn gì vì là testnet).
+| Tầng | Lệnh chạy | Số test | Kết quả |
+|---|---|---|---|
+| Smart Contract | `npx hardhat test` | 17 | ✅ 17/17 PASS |
+| Backend | `cd backend && npm test` | 24 (mã hoá 6 + chữ ký EIP-191 4 + ký số PDF 3 + xác thực ví/rate limit 11) | ✅ 24/24 PASS |
+| Frontend | `cd frontend && npm test` | 12 (đối chiếu chữ ký 10 + số hiệu ngẫu nhiên 2) | ✅ 12/12 PASS |
+| Build frontend | `cd frontend && npm run build` | — | ✅ build thành công |
+| **Tổng** | | **53** | ✅ |
 
+Ghi chú: `hardhat test` chạy trên mạng Hardhat cục bộ (EVM mô phỏng đầy đủ, không cần testnet).
 
-Chạy bằng: `npx hardhat test` (Hardhat + Mocha + Chai + hardhat-chai-matchers), mạng Hardhat cục bộ (mô phỏng EVM đầy đủ, không cần testnet thật).
-
-## Kết quả: 17/17 test PASS (9 kịch bản gốc + 5 kịch bản cho issueBatch/liệt kê on-chain + 3 kịch bản cho `setAttestationSigner`)
-
-## Cập nhật quan trọng: cho phép phát hành lại sau khi thu hồi
-
-Trước đây, `issueDiploma` chặn mọi `diplomaId` đã từng được đụng tới (kể cả đã Thu hồi) — nghĩa là 1 văn bằng bị thu hồi thì **khóa cứng vĩnh viễn**, không phát hành lại được nữa dù đã sửa xong lý do thu hồi. Đã sửa: giờ chỉ chặn khi văn bằng đang ở trạng thái **Hợp lệ** (tránh ghi đè bản ghi còn hiệu lực); nếu đang **Đã thu hồi** hoặc **Chưa từng phát hành** thì phát hành lại bình thường. Test 9 (`test/DiplomaRegistry.test.js`) khóa chặt hành vi này.
-
-**Đây là thay đổi trong smart contract → bắt buộc phải deploy lại (`npm run deploy:amoy`) mới có hiệu lực.** Contract cũ đang chạy trên testnet vẫn giữ hành vi khóa cứng như trước.
-
+## 1. Smart Contract — 17/17 PASS (`test/DiplomaRegistry.test.js`)
 
 | # | Kịch bản | Mục tiêu kiểm thử | Kết quả |
 |---|---|---|---|
 | 1 | Phát hành văn bằng thành công | `issueDiploma` lưu đúng hash/CID, bắn đúng event `DiplomaIssued`, `verify` trả về hợp lệ | ✅ PASS |
 | 2 | Phát hiện file bị sửa | File có nội dung khác (hash khác) → `verify` trả về **không khớp**, dù cùng `diplomaId` | ✅ PASS |
-| 3 | Chặn tài khoản không có quyền | Ví không có `ISSUER_ROLE` gọi `issueDiploma` → bị revert đúng lỗi `AccessControlUnauthorizedAccount` | ✅ PASS |
-| 4 | Chặn phát hành trùng | Phát hành 2 lần cùng `diplomaId` → lần 2 bị revert lỗi `AlreadyIssued` | ✅ PASS |
-| 5 | Thu hồi văn bằng | `revokeDiploma` đổi trạng thái → `verify` sau đó trả về không hợp lệ, trạng thái = "Đã thu hồi" | ✅ PASS |
-| 6 | Cập nhật văn bằng | `updateDiploma` ghi hash/CID mới → hash mới khớp, hash cũ không còn khớp nữa | ✅ PASS |
-| 7 | Cấp quyền `ISSUER_ROLE` | Tài khoản mới bị chặn khi chưa có quyền; admin cấp quyền qua `grantIssuer`; sau đó tài khoản đó phát hành được | ✅ PASS |
-| 8 | Xác minh công khai | Tài khoản bất kỳ (không có role nào) vẫn gọi `verify` được, không cần quyền | ✅ PASS |
+| 3 | Chặn tài khoản không có quyền | Ví không có `ISSUER_ROLE` gọi `issueDiploma` → revert `AccessControlUnauthorizedAccount` | ✅ PASS |
+| 4 | Chặn phát hành trùng | Phát hành 2 lần cùng `diplomaId` → lần 2 revert `AlreadyIssued` | ✅ PASS |
+| 5 | Thu hồi văn bằng | `revokeDiploma` đổi trạng thái → `verify` trả về không hợp lệ, trạng thái "Đã thu hồi" | ✅ PASS |
+| 6 | Cập nhật văn bằng | `updateDiploma` ghi hash/CID mới → hash mới khớp, hash cũ không còn khớp | ✅ PASS |
+| 7 | Cấp quyền `ISSUER_ROLE` | Tài khoản mới bị chặn khi chưa có quyền; admin `grantIssuer`; sau đó phát hành được | ✅ PASS |
+| 8 | Xác minh công khai | Tài khoản bất kỳ (không có role) vẫn gọi `verify` được | ✅ PASS |
 | 9 | Phát hành lại sau khi thu hồi | `diplomaId` đã Revoked có thể `issueDiploma` lại, quay về Hợp lệ | ✅ PASS |
-| 10 | `issueBatch` — phát hành nhiều văn bằng 1 giao dịch | 3 văn bằng mới → cả 3 đều `true`, `totalDiplomas()` tăng đúng 3 | ✅ PASS |
-| 11 | `issueBatch` — bỏ qua phần tử trùng, không revert cả lô | 1 `diplomaId` đã Hợp lệ + 2 mới → phần tử trùng trả `false` và **giữ nguyên dữ liệu cũ** (không bị ghi đè), 2 phần tử còn lại vẫn được phát hành | ✅ PASS |
-| 12 | `issueBatch` — revert khi 3 mảng không cùng độ dài | Gọi với `fileHashes`/`cids` lệch số lượng so với `diplomaIds` → revert `ArrayLengthMismatch` | ✅ PASS |
-| 13 | `issueBatch` — revert khi mảng rỗng; chặn tài khoản không có quyền | Mảng rỗng → revert `EmptyBatch`; ví không có `ISSUER_ROLE` gọi `issueBatch` → revert `AccessControlUnauthorizedAccount` | ✅ PASS |
-| 14 | `diplomaIdAt` / `getDiplomasPage` — liệt kê & phân trang on-chain | Thứ tự đúng, `offset/limit` cắt đúng trang, `offset` vượt quá tổng số trả về mảng rỗng thay vì lỗi | ✅ PASS |
-| 15 | `setAttestationSigner` — admin đặt địa chỉ ký số | Mặc định là địa chỉ 0; admin đặt được, bắn event `AttestationSignerSet`, getter trả đúng, đổi sang địa chỉ khác được | ✅ PASS |
-| 16 | `setAttestationSigner` — chặn không phải admin | Ví không có role, và ví chỉ có `ISSUER_ROLE`, đều bị revert `AccessControlUnauthorizedAccount`; giá trị không đổi | ✅ PASS |
-| 17 | `setAttestationSigner` — từ chối địa chỉ 0 | Revert `InvalidSigner`, địa chỉ chính thức đang đặt không bị xoá | ✅ PASS |
+| 10 | `issueBatch` — nhiều văn bằng 1 giao dịch | 3 văn bằng mới → cả 3 `true`, `totalDiplomas()` tăng đúng 3 | ✅ PASS |
+| 11 | `issueBatch` — bỏ qua phần tử trùng, không revert cả lô | 1 `diplomaId` đã Hợp lệ + 2 mới → phần tử trùng trả `false` và giữ nguyên dữ liệu cũ | ✅ PASS |
+| 12 | `issueBatch` — mảng lệch độ dài | Revert `ArrayLengthMismatch` | ✅ PASS |
+| 13 | `issueBatch` — mảng rỗng; không có quyền | Revert `EmptyBatch`; ví không có `ISSUER_ROLE` revert `AccessControlUnauthorizedAccount` | ✅ PASS |
+| 14 | `diplomaIdAt` / `getDiplomasPage` | Thứ tự đúng, phân trang đúng, `offset` vượt tổng trả mảng rỗng | ✅ PASS |
+| 15 | `setAttestationSigner` — admin đặt địa chỉ ký | Mặc định là địa chỉ 0; admin đặt được, bắn `AttestationSignerSet`, đổi được | ✅ PASS |
+| 16 | `setAttestationSigner` — chặn không phải admin | Ví không role và ví chỉ có `ISSUER_ROLE` đều revert; giá trị không đổi | ✅ PASS |
+| 17 | `setAttestationSigner` — từ chối địa chỉ 0 | Revert `InvalidSigner` | ✅ PASS |
 
-Đã xác thực thêm bằng 1 script độc lập (`verify_new_features.js`) chạy tay trên mạng Hardhat cục bộ qua `ethers.js` (không qua `hardhat test`, do sandbox biên dịch bị chặn tải solc — xem phần "Giới hạn của báo cáo này"): deploy, gọi `issueBatch` 2 lần liên tiếp, kiểm tra sự kiện `DiplomaIssued` phát đúng số lượng, dữ liệu phần tử trùng không bị ghi đè, và `getDiplomasPage` trả đúng dữ liệu kể cả `offset` vượt quá tổng — kết quả khớp 100% với bảng trên.
-
-## Chi phí giao dịch (gas) — đo trên mạng Hardhat cục bộ
+### Chi phí giao dịch (gas) — đo trên mạng Hardhat cục bộ (lần đo gần nhất)
 
 | Hàm | Gas đã dùng | Ghi chú |
 |---|---|---|
-| Deploy contract | ~1,501,668 | Chỉ trả 1 lần duy nhất lúc triển khai |
-| `issueDiploma` | 208,388 | Mỗi lần phát hành 1 văn bằng (đã gồm ghi danh sách `_allIds` để liệt kê on-chain) |
-| `updateDiploma` | 47,170 | Mỗi lần cập nhật lại |
-| `revokeDiploma` | 33,390 | Mỗi lần thu hồi |
-| `issueBatch` (1 / 3 / 10 văn bằng) | 194,065 / 520,801 / 1,664,369 | 10 văn bằng: batch 1,664,369 so với 1,912,832 khi phát hành riêng lẻ (tiết kiệm ≈ 13%) |
-| `grantIssuer` | 51,391 | Chỉ khi cấp quyền cho issuer mới |
-| `verify` | 0 (miễn phí) | Hàm `view` — bên thứ ba xác minh không tốn phí |
-| `getDiploma` | 0 (miễn phí) | Hàm `view` |
+| Deploy contract | 1,576,393 | Chỉ trả 1 lần |
+| `issueDiploma` | 208,343 | Gồm ghi danh sách `_allIds` để liệt kê on-chain |
+| `updateDiploma` | 44,313 | |
+| `revokeDiploma` | 33,291 | |
+| `issueBatch` (1 / 3 / 10 văn bằng) | 193,996 / 520,650 / 1,663,937 | 10 văn bằng: batch 1,663,937 so với 1,912,406 khi phát hành riêng lẻ (tiết kiệm ≈ 13%) |
+| `grantIssuer` | 51,379 | |
+| `setAttestationSigner` | 47,974 | |
+| `verify`, `getDiploma` | 0 (miễn phí) | Hàm `view` |
 
-Trên Polygon Amoy testnet, gas price thường ở mức rất thấp (gwei nhỏ) nên chi phí quy đổi ra MATIC testnet gần như không đáng kể — phù hợp để trình diễn nhiều lần khi bảo vệ đồ án. Con số thực tế trên testnet có thể chênh lệch nhẹ do gas price tại thời điểm gửi giao dịch.
+Trên Polygon Amoy testnet, gas price thấp nên chi phí quy đổi gần như không đáng kể; con số thực tế có thể chênh nhẹ theo gas price lúc gửi.
 
-## Kiểm thử tầng backend (thủ công)
+## 2. Backend
 
-| Kịch bản tấn công | Kỳ vọng | Kết quả thực tế |
+### 2.1 Unit test (24/24 PASS)
+
+- `test/crypto.test.js` (6): mã hoá/giải mã AES-256-GCM đúng `diplomaId`; 2 lần mã hoá cùng nội dung cho ciphertext khác nhau (IV ngẫu nhiên); sai `diplomaId` → lỗi, không trả dữ liệu rác; sửa 1 byte → bị phát hiện; thiếu `FILE_ENC_MASTER_KEY` → lỗi cấu hình rõ ràng; `diplomaId` sai định dạng → lỗi rõ ràng.
+- `test/signature.test.js` (4): chữ ký hợp lệ khớp địa chỉ chính thức; đổi 1 trường của thông điệp (CID) → không còn khớp; khoá ký khác → không khớp địa chỉ chính thức; trạng thái Revoked cho thông điệp khác Valid.
+- `test/pdfSigner.test.js` (3): PDF gốc chưa ký → `hasSignature=false`; ký PKCS#7 → toàn vẹn (`intact=true`) và xác định được vùng con dấu; sửa 1 byte sau khi ký → phát hiện hỏng chữ ký (`intact=false`).
+- `test/auth.test.js` (11) — **mới**: không gửi header → 401; ví có `ISSUER_ROLE` + chữ ký đúng → 200; ví không có quyền → 403; giả danh (địa chỉ issuer, chữ ký của người khác) → 401; sửa timestamp sau khi ký → 401; chữ ký quá hạn (>10 phút) → 401; timestamp tương lai xa → 401; chữ ký cho contract/chain khác → 401; kết quả `hasRole` được cache (không gọi RPC mỗi request); rate limit vượt ngưỡng → 429 kèm `Retry-After`; sang cửa sổ thời gian mới thì dùng lại được.
+
+### 2.2 Kiểm thử thủ công tầng HTTP (chạy lại trên bản hiện tại)
+
+| Kịch bản | Kỳ vọng | Kết quả thực tế |
 |---|---|---|
-| Upload file không phải PDF | Từ chối, không crash | ✅ HTTP 400, server vẫn sống |
+| `POST /api/upload` / `sign-and-upload` không có chữ ký ví | Từ chối | ✅ HTTP 401 |
+| Upload file không phải PDF (đã xác thực) | Từ chối, không crash | ✅ HTTP 400 |
 | Upload không kèm file | Từ chối rõ ràng | ✅ HTTP 400 |
-| Upload file > 15MB | Từ chối theo giới hạn dung lượng | ✅ HTTP 400 |
-| Giả mạo `Content-Type: application/pdf` cho file rác | Không crash, báo lỗi hợp lý | ✅ HTTP 502 (lỗi upload IPFS), server vẫn sống |
-| Kiểm tra `/health` sau tất cả tấn công trên | Server vẫn phản hồi bình thường | ✅ HTTP 200 |
+| Upload file > 15MB | Từ chối theo giới hạn | ✅ HTTP 400 |
+| Giả mạo `Content-Type: application/pdf` cho file rác (không có magic bytes `%PDF-`) | Từ chối | ✅ HTTP 400 |
+| PDF hợp lệ nhưng Pinata từ chối (JWT giả) | Không lộ thông điệp lỗi nội bộ của thư viện, mã 502 | ✅ HTTP 502 (đã sửa lỗi cũ: trước đây thông điệp/mã của axios bị trả thẳng ra client) |
+| `diplomaId` sai định dạng | Từ chối | ✅ HTTP 400 |
+| Gọi `verify-pdf-signature` liên tiếp 22 lần/phút | 20 lần đầu qua, sau đó chặn | ✅ 20 × 200 rồi 429 |
+| `/health` sau toàn bộ các thử nghiệm | Server vẫn sống | ✅ HTTP 200 |
 
-`multer` dùng bản 2.2.0 (đã vá lỗi bảo mật của nhánh 1.x).
+`multer` dùng bản 2.x (đã vá lỗi bảo mật của nhánh 1.x).
 
-## Kiểm thử module mã hoá (`backend/crypto.js`) — 6/6 PASS
+## 3. Frontend (12/12 PASS + build)
 
-Chạy bằng: `node backend/test/crypto.test.js` (unit test thuần Node, không cần mạng/blockchain).
+`frontend/test/attestation.test.mjs` kiểm thử hàm đối chiếu chữ ký EIP-191 **đủ 9 dòng** và bộ sinh số hiệu:
 
-| # | Kịch bản | Kết quả |
-|---|---|---|
-| 1 | Mã hoá rồi giải mã đúng `diplomaId` → ra đúng nội dung gốc 100% | ✅ PASS |
-| 2 | Mã hoá 2 lần cùng nội dung, cùng `diplomaId` → ciphertext khác nhau (IV ngẫu nhiên mỗi lần), nhưng cả 2 đều giải mã đúng | ✅ PASS |
-| 3 | Giải mã bằng sai `diplomaId` → báo lỗi rõ ràng, không trả về dữ liệu rác | ✅ PASS |
-| 4 | Dữ liệu bị sửa 1 byte (giả lập hỏng trên đường truyền/lưu trữ) → AES-GCM tự phát hiện, báo lỗi thay vì giải mã âm thầm ra rác | ✅ PASS |
-| 5 | Thiếu `FILE_ENC_MASTER_KEY` → báo lỗi cấu hình rõ ràng thay vì crash mơ hồ | ✅ PASS |
-| 6 | `diplomaId` sai định dạng (không phải bytes32 hex) → báo lỗi rõ ràng | ✅ PASS |
+- bản ghi đúng → `signatureOk`, `dataOk`, `contextOk`, `officialOk` cùng true;
+- chữ ký của văn bằng khác (`diplomaId` khác) / contract khác / chain khác / thừa dòng / sai tiêu đề phiên bản → `contextOk=false`;
+- CID trên chuỗi khác thông điệp → `dataOk=false`;
+- không truyền ngữ cảnh → `contextOk=null` (giao diện không được báo xanh);
+- ký bằng khoá lạ → `officialOk=false`; không có địa chỉ chính thức → `officialOk=null` (cảnh báo vàng);
+- 200 số hiệu ngẫu nhiên đúng dạng `DHDL-<năm>-XXXXXXXX`, không trùng nhau, đều được đánh giá "đủ mạnh"; số hiệu tuần tự/toàn chữ số/quá ngắn bị đánh giá "yếu".
 
-Đã smoke-test thêm 2 endpoint mới của backend (`POST /api/upload` với `diplomaId`, `GET /api/diplomas/:diplomaId/file`) bằng `curl`: toàn bộ logic validate (thiếu/sai `diplomaId`, thiếu `cid`) phản hồi đúng mã lỗi 400; đường dẫn mã hoá → gọi Pinata chạy xuyên suốt không crash (phản hồi 502 do dùng JWT giả trong sandbox — **cần tự test lại bước tải lên/tải về thật bằng JWT Pinata thật của bạn**, xem phần giới hạn bên dưới).
+`npm run build` (Vite) thành công.
 
-## Kiểm thử tầng frontend
+## 4. Giới hạn về quyền riêng tư (privacy)
 
-- `npm run build` (Vite) — build production thành công, không lỗi cú pháp/import.
-- Đối chiếu toàn bộ hàm được gọi từ giao diện (`IssuePortal`, `VerifyPortal`, `TransactionHistory`) với danh sách hàm thực có trong ABI hợp đồng sau khi deploy — khớp đầy đủ.
+`diplomaId` được tính từ mã sinh viên + mã ngành + năm tốt nghiệp + loại văn bằng + số hiệu văn bằng. Trừ số hiệu văn bằng, 4 giá trị còn lại là thông tin công khai hoặc có thể đoán được (mã SV thường có quy luật). Hệ quả:
 
-## Giới hạn về quyền riêng tư (privacy) — quan trọng, nên đọc kỹ khi bảo vệ đồ án
+- `verify()` / `getDiploma()` là hàm `view` công khai trên blockchain công khai: ai cũng gọi được qua PolygonScan; người dò được `diplomaId` sẽ biết trạng thái (Hợp lệ/Thu hồi), CID và ví phát hành. Đây là đánh đổi thật giữa "ai cũng xác minh được" và "riêng tư", không phải lỗi giao diện.
+- Nội dung PDF **không** lộ qua CID: file được mã hoá AES-256-GCM (khoá suy ra từ `diplomaId` + `FILE_ENC_MASTER_KEY`) trước khi lên IPFS; chỉ endpoint `GET /api/diplomas/:diplomaId/file` giải mã được, và chỉ khi biết đúng `diplomaId`.
+- **Số hiệu văn bằng đóng vai trò salt**: nếu đặt tuần tự (001, 002…) thì kẻ biết 4 trường kia dò được khá nhanh; nếu ngẫu nhiên (~40 bit) thì dò vét cạn không thực tế.
 
-> **Cập nhật:** rủi ro "tải được nguyên văn file" mô tả dưới đây **đã được khắc phục một phần** kể từ khi thêm mã hoá AES-256-GCM phía backend (`backend/crypto.js`) — xem mục kiểm thử mã hoá ở trên. Phần phân tích gốc bên dưới vẫn được giữ nguyên vì rủi ro **dò quét để biết trạng thái/metadata** (không phải nội dung file) vẫn còn, đây là 2 rủi ro khác nhau.
+Các biện pháp giảm thiểu đã làm trong bản này:
 
-`diplomaId` được tính từ mã sinh viên + mã ngành + năm tốt nghiệp + loại văn bằng + số hiệu văn bằng. Trừ số hiệu văn bằng, 4 giá trị còn lại đều là **thông tin công khai hoặc có thể đoán được** (mã sinh viên thường có quy luật/liên tiếp theo khoá), **không phải bí mật**. Trong khi đó:
+- ✅ Nút **"Sinh ngẫu nhiên"** số hiệu (`DHDL-2026-K7M4Q9XB`) ở trang Phát hành + cảnh báo khi số hiệu yếu (cả trang Nhập hàng loạt).
+- ✅ **Rate limit** theo IP: 60 lượt/phút cho `/api/diplomas/*` (gồm tải file giải mã), 30/phút cho ký số/tải lên, 20/phút cho kiểm tra chữ ký PDF, 300/phút toàn bộ `/api`.
+- Chưa làm (cần khi triển khai thật): rate limit ở tầng RPC/gateway; chính sách bắt buộc số hiệu ngẫu nhiên ở phía phòng đào tạo; tra cứu dữ liệu on-chain trực tiếp vẫn không thể giới hạn.
 
-- `verify()` và `lookupDiploma()` trả về CID (IPFS) và địa chỉ ví phát hành **bất kể** người gọi có đang cầm đúng file gốc hay không — kể cả khi đối soát bằng một file rác/sai, hệ thống vẫn trả kèm CID thật của bản ghi đó. **Đây vẫn đúng sau khi thêm mã hoá** — dò quét vẫn lộ được trạng thái văn bằng (Hợp lệ/Thu hồi) và CID, chỉ là CID đó giờ trỏ tới ciphertext thay vì PDF đọc được.
-- ~~CID trên IPFS (qua gateway Pinata công khai) không có xác thực truy cập — ai có CID đều tải được nguyên văn file PDF.~~ **Đã khắc phục:** CID giờ trỏ tới file đã mã hoá; tải trực tiếp từ gateway IPFS chỉ ra được ciphertext vô nghĩa. Muốn có lại file PDF gốc, bắt buộc phải đi qua endpoint `GET /api/diplomas/:diplomaId/file` của backend, và endpoint này đòi hỏi biết đúng `diplomaId` — tức đúng điều kiện như khi gọi `verify()`/`getDiploma()`, không mạnh hơn nhưng cũng không còn là "mở hoàn toàn cho bất kỳ ai có CID" như trước.
+## 5. Chữ ký số — các giới hạn còn lại
 
-**Hệ quả còn lại:** một người dò một dải mã sinh viên hợp lý (ví dụ quét 2312700–2312999 với vài mã ngành phổ biến) vẫn có thể liệt kê được **trạng thái và metadata** của hàng loạt văn bằng (có tồn tại hay không, Hợp lệ hay Thu hồi), nhưng **không còn tải được nội dung PDF thật** nữa trừ khi cũng đoán đúng số hiệu văn bằng (trường có entropy cao nhất trong 5 trường) — vì thiếu nó thì không suy ra được `diplomaId` để gọi endpoint giải mã.
+- **Chữ ký EIP-191 (ECDSA secp256k1):** trình duyệt tự khôi phục địa chỉ ký, đối chiếu với `attestationSigner()` lưu trên contract (do admin đặt), và đối chiếu đủ 9 dòng thông điệp (diplomaId, contract, chain, fileHash, CID, issuer, status). Website giả không có khoá riêng nên không tạo được chữ ký khớp địa chỉ chính thức; tuy nhiên website giả vẫn có thể trỏ tới contract giả — nhà trường phải công bố địa chỉ contract + địa chỉ ký ở kênh độc lập.
+- **Chữ ký X.509/PKCS#7 trong PDF:** chứng thư **tự cấp**, không có CA công cộng bảo chứng và **chưa có dấu thời gian TSA**. Đây là giới hạn không thể "sửa bằng code": cần chứng thư từ CA tin cậy (AATL/EUTL hoặc CA nội bộ được đưa vào danh sách tin cậy) khi triển khai thật. Trong đồ án đã bổ sung: endpoint `GET /api/pdf-cert/fingerprint` (dấu vân tay SHA-256), hướng dẫn cài `.cer` vào Trusted Certificates (README mục "Cài chứng thư tin cậy") và ghi chú ngay trên giao diện Phát hành.
+- **Xác thực API ghi:** `POST /api/upload`, `POST /api/sign-and-upload` yêu cầu chữ ký MetaMask của ví `ISSUER_ROLE`/admin (hiệu lực 10 phút, bind chain + contract); đã kiểm thử 401/403/200 như trên.
 
-**Đánh giá mức độ:** chấp nhận được đối với một hệ thống xác thực **công khai** trên testnet dùng cho mục đích học thuật/trình diễn — bản chất "ai cũng xác minh được, không cần quyền" (mục tiêu đề tài) và "văn bằng vốn dùng để trình cho bên thứ ba xem" khiến đây không phải lỗ hổng nghiêm trọng như rò rỉ dữ liệu tài chính/y tế. Tuy nhiên, đây **là** một đánh đổi thật giữa "dễ xác minh" và "riêng tư", cần nêu rõ trong báo cáo thay vì bỏ sót. Vấn đề nằm ở **tầng thiết kế hợp đồng + IPFS công khai**, không phải ở nút "Tra cứu nhanh" trên giao diện — dù có gỡ nút đó đi, ai cũng vẫn tra được y hệt bằng cách gọi thẳng `getDiploma()` qua tab "Read Contract" trên PolygonScan, vì đây vốn là 1 hàm `view` công khai trên 1 blockchain công khai.
+## 6. Giới hạn của báo cáo này
 
-**Số hiệu văn bằng vừa thêm (mục đích chính: chống trùng `diplomaId` khi 1 sinh viên có ≥2 văn bằng/chứng chỉ cùng năm/ngành/loại) cũng đóng vai trò một phần "salt" giảm nhẹ rủi ro dò quét ở trên** — nếu phòng đào tạo đặt số hiệu có tính ngẫu nhiên/không tuần tự (thay vì đếm 1, 2, 3...), việc dò đúng `diplomaId` sẽ khó hơn đáng kể so với chỉ dò mã SV. Đây là hiệu ứng phụ có lợi, không phải cơ chế bảo mật chính thức — vẫn nên nêu rõ 2 hướng khắc phục triệt để hơn bên dưới nếu triển khai thực tế.
-
-**Hướng khắc phục nếu triển khai thực tế:**
-- ~~Mã hoá file PDF (AES) trước khi tải lên IPFS~~ ✅ **Đã làm** (AES-256-GCM, khoá suy ra riêng từng văn bằng từ `diplomaId` + `FILE_ENC_MASTER_KEY`, xem `backend/crypto.js`).
-- Yêu cầu số hiệu văn bằng có đủ entropy ngẫu nhiên (vd UUID rút gọn hoặc số ngẫu nhiên ≥8 chữ số) thay vì đặt tuần tự, để tự nó đóng vai trò salt hiệu quả mà không cần đổi kiến trúc — **chưa làm**, vẫn nên cân nhắc nếu triển khai thật.
-- Giới hạn tốc độ truy vấn (rate limit) ở tầng RPC/gateway để gây khó khăn cho việc dò quét hàng loạt — **chưa làm**.
-
-## Giới hạn của báo cáo này
-
-- Toàn bộ kết quả trên chạy trên mạng Hardhat cục bộ (EVM giả lập), **chưa phải giao dịch thật trên Polygon Amoy/Sepolia**. Sau khi tự deploy lên testnet (Bước 2-4 trong README), nên chạy lại tối thiểu kịch bản 1 (phát hành), kịch bản 2 (xác minh) và kịch bản 10 (`issueBatch`) để có địa chỉ giao dịch (tx hash) thật minh chứng cho báo cáo đồ án.
-- Chưa đo thời gian phản hồi/độ trễ mạng thật của Pinata và RPC testnet — nên đo bổ sung khi demo với mạng thật vì độ trễ sẽ cao hơn đáng kể so với mạng cục bộ.
-- **Contract đã thay đổi** (thêm `issueBatch`, `totalDiplomas`, `diplomaIdAt`, `getDiplomasPage`) — địa chỉ contract cũ đã deploy trước đó trên Amoy **không có** các hàm này. Bắt buộc chạy lại `npm run deploy:amoy` để nhận địa chỉ mới trước khi dùng các tính năng này, và phát hành lại vài văn bằng test trên contract mới.
-- 5 kịch bản test mới (10-14) đã viết đúng chuẩn Mocha/Chai trong `test/DiplomaRegistry.test.js` và sẽ chạy được bằng `npx hardhat test` trên máy bạn (có mạng internet bình thường để Hardhat tải solc) — môi trường sandbox dùng để phát triển đồ án này chặn domain tải compiler nên không tự chạy `hardhat test` được trực tiếp ở đây; đã xác thực logic tương đương qua script `ethers.js` chạy tay như ghi chú ở trên.
-- Module mã hoá (`crypto.js`) đã unit-test đầy đủ 6/6 kịch bản bằng dữ liệu giả lập, nhưng **chưa test được round-trip thật qua Pinata** (upload → pin → tải lại từ gateway → giải mã) vì sandbox không có `PINATA_JWT` thật và không có quyền truy cập mạng ra ngoài tới Pinata. **Cần bạn tự kiểm tra lại bước này trên máy thật** trước khi demo: phát hành 1 văn bằng, sau đó bấm nút tải bản gốc ở trang Xác minh, xác nhận file PDF tải về mở được đúng nội dung.
+- Test hợp đồng chạy trên mạng Hardhat cục bộ, **chưa phải giao dịch thật trên Polygon Amoy**. Sau khi deploy testnet, nên chạy lại tối thiểu: phát hành, xác minh, `issueBatch` để có tx hash thật minh chứng.
+- Chưa đo thời gian phản hồi/độ trễ thật của Pinata và RPC testnet.
+- Round-trip thật qua Pinata (upload → pin → tải lại → giải mã) **chưa test được trong môi trường phát triển** (không có JWT thật và mạng ra ngoài bị chặn); cần tự kiểm tra: phát hành 1 văn bằng, bấm tải bản gốc ở trang Xác minh, mở PDF tải về.
+- Luồng xác thực bằng MetaMask ở frontend (popup ký, tự ký lại khi 401) đã viết và build thành công nhưng chưa chạy tương tác với MetaMask thật; phần backend (kiểm tra chữ ký, vai trò, hết hạn) đã có test tự động.
+- Contract đã thay đổi so với bản deploy cũ (thêm `issueBatch`, `totalDiplomas`, `diplomaIdAt`, `getDiplomasPage`, `setAttestationSigner`): contract cũ trên Amoy không có các hàm này → cần `npm run deploy:amoy` lại để dùng đầy đủ.

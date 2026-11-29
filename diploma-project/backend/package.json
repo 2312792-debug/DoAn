@@ -6,7 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "dev": "node --watch server.js",
-    "test": "node test/crypto.test.js && node test/signature.test.js && node test/pdfSigner.test.js"
+    "test": "node test/crypto.test.js && node test/signature.test.js && node test/pdfSigner.test.js && node test/auth.test.js"
   },
   "dependencies": {
     "@signpdf/placeholder-pdf-lib": "^4.0.0",

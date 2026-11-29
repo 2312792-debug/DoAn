@@ -1,4 +1,22 @@
+import { getAuthHeaders, clearAuthCache } from "./contract";
+
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:4000";
+
+/**
+ * POST multipart co xac thuc vi (ISSUER_ROLE): backend chi nhan khi header chu ky MetaMask hop le.
+ * Neu bi 401 (phien het han / dong ho lech) thi xoa cache, ky lai dung 1 lan roi thu lai.
+ */
+async function postAuthed(path, formData) {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const headers = await getAuthHeaders();
+    const res = await fetch(`${BACKEND_URL}${path}`, { method: "POST", body: formData, headers });
+    if (res.status === 401 && attempt === 0) {
+      clearAuthCache();
+      continue;
+    }
+    return res;
+  }
+}
 
 /**
  * Goi backend (giu kin JWT cua Pinata) de MA HOA (AES-256-GCM, xem backend/crypto.js)
@@ -14,10 +32,7 @@ export async function uploadPdfToIpfs(file, diplomaId) {
   formData.append("file", file);
   formData.append("diplomaId", diplomaId);
 
-  const res = await fetch(`${BACKEND_URL}/api/upload`, {
-    method: "POST",
-    body: formData,
-  });
+  const res = await postAuthed("/api/upload", formData);
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));
@@ -48,10 +63,7 @@ export async function signAndUploadPdfToIpfs(file, diplomaId) {
   formData.append("file", file);
   formData.append("diplomaId", diplomaId);
 
-  const res = await fetch(`${BACKEND_URL}/api/sign-and-upload`, {
-    method: "POST",
-    body: formData,
-  });
+  const res = await postAuthed("/api/sign-and-upload", formData);
 
   if (!res.ok) {
     const data = await res.json().catch(() => ({}));

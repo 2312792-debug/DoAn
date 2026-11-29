@@ -10,6 +10,8 @@ const { encryptBuffer, decryptBuffer } = require("./crypto");
 const { signPdfBuffer, inspectPdfSignature, loadOrCreateSchoolCert, CER_PATH } = require("./pdfSigner");
 const mountDbRoutes = require("./routes-db");
 const indexer = require("./indexer");
+const { Contract, JsonRpcProvider } = require("ethers");
+const { createIssuerAuth, rateLimit } = require("./auth");
 
 const app = express();
 const PORT = process.env.PORT || 4000;
@@ -30,6 +32,45 @@ app.use(
   })
 );
 app.use(express.json());
+// Dung sau reverse proxy (nginx, Cloudflare...) thi dat TRUST_PROXY=1 de rate limit dung IP that cua nguoi dung.
+if (process.env.TRUST_PROXY) app.set("trust proxy", /^\d+$/.test(process.env.TRUST_PROXY) ? Number(process.env.TRUST_PROXY) : process.env.TRUST_PROXY);
+
+// ===== Xac thuc + gioi han toc do =====
+// Cac endpoint GHI (ky so, tai len IPFS) chi cho vi co ISSUER_ROLE / DEFAULT_ADMIN_ROLE tren contract goi
+// (nguoi dung ky 1 thong diep bang MetaMask, xem auth.js). Dat REQUIRE_ISSUER_AUTH=false de tat khi phat trien.
+const REQUIRE_ISSUER_AUTH = String(process.env.REQUIRE_ISSUER_AUTH || "true").toLowerCase() !== "false";
+let chainContract = null;
+let chainIdCache = null;
+function getChainContract() {
+  if (chainContract || !indexer.enabled || !indexer.info) return chainContract;
+  const provider = new JsonRpcProvider(process.env.RPC_URL || indexer.info.rpcUrl);
+  chainContract = { provider, contract: new Contract(indexer.info.address, indexer.info.abi, provider) };
+  return chainContract;
+}
+const requireIssuer = REQUIRE_ISSUER_AUTH
+  ? createIssuerAuth({
+      hasRole: async (role, address) => {
+        const c = getChainContract();
+        if (!c) throw new Error("chua cau hinh contract");
+        return c.contract.hasRole(role, address);
+      },
+      getContext: async () => {
+        const c = getChainContract();
+        if (!c) return null;
+        if (chainIdCache === null) chainIdCache = Number((await c.provider.getNetwork()).chainId);
+        return { chainId: chainIdCache, contract: indexer.info.address };
+      },
+    })
+  : (req, res, next) => next();
+if (!REQUIRE_ISSUER_AUTH) console.warn("[auth] REQUIRE_ISSUER_AUTH=false: cac endpoint ky so/tai len KHONG yeu cau xac thuc (chi dung khi phat trien).");
+
+const limitAll = rateLimit({ windowMs: 60 * 1000, max: 300 });
+const limitWrite = rateLimit({ windowMs: 60 * 1000, max: 30, message: "Qua nhieu yeu cau ky so/tai len. Vui long thu lai sau 1 phut." });
+const limitVerifyPdf = rateLimit({ windowMs: 60 * 1000, max: 20 });
+// File/ban ghi theo diplomaId la noi ke tan cong co the thu doan -> gioi han chat de lam cham viec do quet.
+const limitLookup = rateLimit({ windowMs: 60 * 1000, max: 60, message: "Tra cuu qua nhanh. Vui long thu lai sau 1 phut." });
+app.use("/api", limitAll);
+app.use("/api/diplomas", limitLookup);
 
 const upload = multer({
   storage: multer.memoryStorage(),
@@ -79,6 +120,7 @@ async function pinEncryptedToPinata(pdfBuffer, diplomaId) {
   if (!PINATA_JWT) {
     const e = new Error("Server chua cau hinh PINATA_JWT.");
     e.status = 500;
+    e.userFacing = true;
     throw e;
   }
   let encrypted;
@@ -87,6 +129,7 @@ async function pinEncryptedToPinata(pdfBuffer, diplomaId) {
   } catch (encErr) {
     const e = new Error("Loi ma hoa file phia server: " + encErr.message);
     e.status = 500;
+    e.userFacing = true;
     throw e;
   }
   const formData = new FormData();
@@ -110,6 +153,8 @@ app.get("/health", (req, res) => {
 // chuyen tiep len Pinata bang JWT giu kin o server (khong lo ra frontend).
 app.post(
   "/api/upload",
+  limitWrite,
+  requireIssuer,
   withPdfUpload(async (req, res) => {
     const diplomaId = req.body.diplomaId;
     if (!diplomaId || !DIPLOMA_ID_RE.test(diplomaId)) {
@@ -120,7 +165,7 @@ app.post(
       return res.json({ cid });
     } catch (err) {
       console.error("Loi upload len Pinata:", err.message);
-      return res.status(err.status || 502).json({ error: err.status ? err.message : "Khong the tai file len IPFS luc nay. Thu lai sau." });
+      return res.status(err.userFacing ? err.status : 502).json({ error: err.userFacing ? err.message : "Khong the tai file len IPFS luc nay. Thu lai sau." });
     }
   })
 );
@@ -130,6 +175,8 @@ app.post(
 // va day len IPFS. Tra ve cid, fileHash va ban PDF da ky (base64) de tai ve phat cho SV.
 app.post(
   "/api/sign-and-upload",
+  limitWrite,
+  requireIssuer,
   withPdfUpload(async (req, res) => {
     const diplomaId = req.body.diplomaId;
     if (!diplomaId || !DIPLOMA_ID_RE.test(diplomaId)) {
@@ -150,8 +197,8 @@ app.post(
       });
     } catch (err) {
       console.error("Loi ky so / upload PDF:", err.message);
-      return res.status(err.status || 502).json({
-        error: err.status ? err.message : "Khong the ky so hoac tai file len IPFS luc nay: " + err.message,
+      return res.status(err.userFacing ? err.status : 502).json({
+        error: err.userFacing ? err.message : "Khong the ky so hoac tai file len IPFS luc nay. Thu lai sau.",
       });
     }
   })
@@ -160,6 +207,7 @@ app.post(
 // Kiem tra chu ky so PKCS#7 / X.509 nhung ben trong 1 file PDF.
 app.post(
   "/api/verify-pdf-signature",
+  limitVerifyPdf,
   withPdfUpload((req, res) => {
     return res.json(inspectPdfSignature(req.file.buffer));
   })
@@ -176,6 +224,25 @@ app.get("/api/pdf-cert", (req, res) => {
       "Content-Disposition": 'attachment; filename="dlu-school-cert.cer"',
     });
     return res.send(certData);
+  } catch (err) {
+    return res.status(500).json({ error: "Khong doc duoc chung thu so: " + err.message });
+  }
+});
+
+// Dau van tay (SHA-256) cua chung thu so: nguoi dung doi chieu voi gia tri nha truong cong bo o kenh
+// doc lap (website chinh thuc, van ban giay) TRUOC KHI them .cer vao Trusted Certificates. Vi chung thu la
+// tu ky (khong co CA bao chung), dau van tay chinh la cach duy nhat de biet dung chung thu cua nha truong.
+app.get("/api/pdf-cert/fingerprint", (req, res) => {
+  try {
+    loadOrCreateSchoolCert();
+    const x509 = new crypto.X509Certificate(fs.readFileSync(CER_PATH));
+    return res.json({
+      subject: x509.subject.replace(/\n/g, ", "),
+      validFrom: x509.validFrom,
+      validTo: x509.validTo,
+      fingerprint256: x509.fingerprint256,
+      selfSigned: x509.subject === x509.issuer,
+    });
   } catch (err) {
     return res.status(500).json({ error: "Khong doc duoc chung thu so: " + err.message });
   }

@@ -20,6 +20,7 @@ import {
   explorerTxUrl,
   getDiplomaStatus,
 } from "../utils/contract";
+import { refNumberStrength } from "../utils/refNumber";
 import { uploadPdfToIpfs, signAndUploadPdfToIpfs, downloadFile } from "../utils/pinataClient";
 
 const VALID_TYPES = new Set(DIPLOMA_TYPES.map((t) => t.value));
@@ -384,6 +385,16 @@ export default function BulkImportPortal({ account, isIssuer, connecting, connec
           <button type="button" className="outline-action" onClick={downloadTemplate}>
             <Download size={15} strokeWidth={2} /> Tải file mẫu CSV
           </button>
+
+          {(() => {
+            const weak = liveRows.filter((r) => refNumberStrength(r.so_hieu_van_bang) === "weak").length;
+            return weak > 0 ? (
+              <p style={{ margin: "10px 0 0", fontSize: "0.85rem", color: "#b45309" }}>
+                ⚠️ {weak} dòng có <b>so_hieu_van_bang</b> dạng tuần tự/toàn chữ số (vd 001234) — dễ bị dò đoán diplomaId. Khuyến nghị
+                dùng số hiệu ngẫu nhiên, vd <code>DHDL-2026-K7M4Q9XB</code> (trang Phát hành có nút “Sinh ngẫu nhiên”).
+              </p>
+            ) : null;
+          })()}
 
           <div className="issue-upload compact" style={{ marginTop: 12 }}>
             <input id="bulk-csv-input" type="file" accept=".csv,.xlsx,.xls" onChange={handleCsvChange} />

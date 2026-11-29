@@ -50,7 +50,8 @@ Tài liệu này được chuẩn bị chính xác theo yêu cầu thực tế c
 ## PHẦN 2: DỮ LIỆU KIỂM THỬ NHẬP HÀNG LOẠT (BULK IMPORT)
 
 File danh sách: **danh_sach_nhap_hang_loat.csv** và **danh_sach_nhap_hang_loat.xlsx**
-* Đã cấu hình sẵn 3 dòng sinh viên tương ứng của 3 trường đại học khác nhau (không dùng tên nhóm).
+* Cả hai file (`.csv` và `.xlsx`) có **cùng nội dung: 3 dòng** sinh viên của 3 trường đại học khác nhau (không dùng tên nhóm), cột đúng thứ tự `mssv, ma_nganh, nam_tot_nghiep, loai_van_bang, so_hieu_van_bang`.
+* Số hiệu `001` ở đây chỉ để **demo cho dễ nhớ**; giao diện sẽ hiện cảnh báo vàng "số hiệu dạng tuần tự/toàn chữ số dễ bị dò". Khi vận hành thật hãy dùng số hiệu ngẫu nhiên (nút **Sinh ngẫu nhiên** ở trang Phát hành).
 * Các file PDF được đặt tên theo đúng định dạng MSSV_MANGANH_NAM_LOAI_SOHIEU.pdf để hệ thống tự động nhận diện và ghép cặp xanh 100%:
   1. 1912001_DLU_2024_CU_NHAN_001.pdf (Nguyễn Hoàng Long - ĐH Đà Lạt)
   2. 2011245_BK_2024_KY_SU_001.pdf (Trần Thị Mai Anh - ĐH Bách Khoa)
@@ -61,8 +62,8 @@ File danh sách: **danh_sach_nhap_hang_loat.csv** và **danh_sach_nhap_hang_loat
 ## PHẦN 3: KỊCH BẢN THUYẾT TRÌNH VÀ DEMO CHO THẦY XEM
 
 ### Bước 1: Phát hành văn bằng thật lên Blockchain
-1. Mở trình duyệt tại **http://localhost:5173**.
-2. Kết nối ví MetaMask (Ví có quyền Issuer).
+1. Mở trình duyệt tại **http://localhost:5173** (backend chạy ở `http://localhost:4000`).
+2. Kết nối ví MetaMask (Ví có quyền Issuer). Khi bấm phát hành, MetaMask sẽ hiện thêm **1 popup ký thông điệp xác thực** (không tốn gas, dùng lại ~8 phút) — đây là cơ chế backend kiểm tra ví có `ISSUER_ROLE` trước khi ký số/tải file lên IPFS. Ví không có quyền sẽ bị backend từ chối (403).
 3. Vào tab **Phát hành (Single Issue)**:
    * Nhập thông tin: MSSV: `1912001`, Mã ngành: `DLU`, Năm: `2024`, Loại: `Cử nhân`, Số hiệu: `001`.
    * Chọn file: `DLU_Giay_Xac_Nhan_Van_Bang_THAT.pdf`.
@@ -84,5 +85,16 @@ File danh sách: **danh_sach_nhap_hang_loat.csv** và **danh_sach_nhap_hang_loat
 ### Bước 4: Demo Nhập hàng loạt (Bulk Import)
 1. Chuyển sang tab **Nhập hàng loạt**.
 2. Tải lên file `danh_sach_nhap_hang_loat.csv`.
-3. Chọn các file PDF tương ứng trong thư mục `F:\DoAn1\file test`.
+3. Chọn 3 file PDF `1912001_DLU_2024_CU_NHAN_001.pdf`, `2011245_BK_2024_KY_SU_001.pdf`, `2012890_CTU_2024_CU_NHAN_001.pdf` trong thư mục `F:\DoAn1\file test`.
 4. Hệ thống tự động khớp nối dữ liệu xanh toàn bộ, sẵn sàng bấm phát hành batch trong 1 giao dịch duy nhất!
+5. **Lưu ý:** dòng 1 (`1912001`/`DLU`/`2024`/`CU_NHAN`/`001`) có cùng `diplomaId` với văn bằng đã phát hành ở Bước 1. Nếu đã làm Bước 1 trên cùng contract thì dòng này sẽ bị **bỏ qua** ("đã Hợp lệ từ trước, không ghi đè") — đó là hành vi đúng của hệ thống; 2 dòng còn lại vẫn phát hành bình thường. Muốn thấy cả 3 dòng thành công, dùng contract mới hoặc Thu hồi văn bằng ở Bước 1 trước.
+
+### Bước 5: Demo chống dò số hiệu (tuỳ chọn)
+1. Ở tab **Phát hành**, gõ số hiệu `001` → xuất hiện cảnh báo vàng "số hiệu dạng tuần tự/toàn chữ số dễ bị dò".
+2. Bấm **Sinh ngẫu nhiên** → số hiệu đổi thành dạng `DHDL-2024-K7M4Q9XB`, cảnh báo biến mất. **Ghi lại số hiệu này** vì cần đủ 5 trường mới xác minh/thu hồi được.
+3. Giải thích: số hiệu ngẫu nhiên đóng vai trò "salt", kẻ biết mã SV/ngành/năm/loại bằng cũng không dò ra `diplomaId`; thêm vào đó backend giới hạn 60 lượt tra cứu/phút/IP.
+
+### Bước 6: Mở PDF đã ký số bằng Foxit/Adobe
+1. Sau khi phát hành thành công, bấm **Tải bản PDF đã ký số** và **Tải chứng thư số (.cer)**.
+2. Mở PDF: lần đầu sẽ có cảnh báo vàng "không rõ người ký" vì chứng thư là **tự cấp**, chưa có CA công cộng bảo chứng.
+3. Đối chiếu dấu vân tay SHA-256 của `.cer` (xem `GET /api/pdf-cert/fingerprint`) với giá trị nhà trường công bố, rồi nhập vào Trusted Certificates (xem README mục "Cài chứng thư tin cậy") → dấu hỏi vàng chuyển thành xanh.

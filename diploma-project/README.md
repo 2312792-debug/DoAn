@@ -7,14 +7,14 @@
 ```
 diploma-project/
   contracts/DiplomaRegistry.sol   # Smart contract (Solidity, OpenZeppelin AccessControl)
-  test/DiplomaRegistry.test.js    # 17 kịch bản kiểm thử
+  test/DiplomaRegistry.test.js    # 17 kịch bản kiểm thử hợp đồng (+24 test backend, +12 test frontend)
   scripts/deploy.js               # Deploy lên testnet + ghi contractInfo.json cho frontend
   scripts/grantIssuerRole.js      # Cấp quyền phát hành cho ví khác
   scripts/demoLocalFlow.js        # Demo toàn bộ luồng trên mạng nội bộ (không cần testnet)
-  backend/                        # Express — giữ kín JWT của Pinata khi upload PDF lên IPFS
+  backend/                        # Express — ký số PDF, mã hoá AES, giữ kín JWT Pinata; ghi API yêu cầu ví ISSUER_ROLE
   frontend/                       # React + ethers.js — Cổng xác minh + Cổng phát hành
-  samples/                        # 3 file PDF văn bằng mẫu để demo/kiểm thử (xem samples/README.md)
-  BAO_CAO_KIEM_THU.md             # Báo cáo 14 kịch bản kiểm thử + chi phí gas + kiểm thử bảo mật backend
+  samples/                        # 6 file PDF văn bằng/chứng chỉ mẫu để demo/kiểm thử (xem samples/README.md)
+  BAO_CAO_KIEM_THU.md             # Báo cáo kiểm thử (53 test) + chi phí gas + kiểm thử bảo mật backend
   docker-compose.yml              # Chạy backend + frontend bằng 1 lệnh Docker
 ```
 
@@ -120,7 +120,22 @@ Cách thiết lập:
 2. Chạy Backend, đọc dòng log "Dia chi ky so CHINH THUC…" rồi dán địa chỉ đó vào `frontend/.env` → `VITE_SIGNER_ADDRESS=...` để giao diện cảnh báo khi chữ ký không phải của nhà trường. Nên công bố địa chỉ này công khai (website/văn bản của trường) để bên thứ ba đối chiếu.
 3. Backend cần đọc được `contractInfo.json` (mặc định `frontend/src/contractInfo.json`, hoặc đặt `CONTRACT_INFO_PATH`). Docker Compose đã gắn sẵn file này và thư mục `backend/data`.
 
-API mới của Backend: `GET /api/signer`, `GET /api/stats`, `GET /api/diplomas`, `GET /api/diplomas/:id/history`, `GET /api/diplomas/:id/record`, `POST /api/sync`. Kiểm thử: `cd backend && npm test` (mã hoá 6/6 + chữ ký 4/4).
+API của Backend: `GET /api/signer`, `GET /api/stats`, `GET /api/diplomas`, `GET /api/diplomas/:id/history`, `GET /api/diplomas/:id/record`, `POST /api/sync`, `GET /api/pdf-cert`, `GET /api/pdf-cert/fingerprint`, `POST /api/verify-pdf-signature` (công khai, có rate limit) và 2 API ghi `POST /api/upload`, `POST /api/sign-and-upload` (**phải có chữ ký ví ISSUER_ROLE**, xem mục dưới). Kiểm thử: `cd backend && npm test` (mã hoá 6 + chữ ký 4 + ký PDF 3 + xác thực/rate limit 11 = 24 test); `cd frontend && npm test` (12 test đối chiếu chữ ký + số hiệu).
+
+### Xác thực API ghi và giới hạn tốc độ (mới)
+
+- **Ai gọi được `POST /api/upload` và `POST /api/sign-and-upload`?** Chỉ ví đang giữ `ISSUER_ROLE` (hoặc admin) trên Smart Contract. Frontend yêu cầu MetaMask ký 1 thông điệp ngắn `DIPLOMA-API-AUTH v1` (chain, contract, thời điểm) — **không tốn gas**, dùng lại ~8 phút, backend chấp nhận trong 10 phút (`AUTH_TTL_SEC`). Backend khôi phục địa chỉ từ chữ ký, gọi `hasRole(...)` trên contract (cache 60 giây) rồi mới nhận file; thiếu/sai/hết hạn → 401, ví không có quyền → 403. Biến `REQUIRE_ISSUER_AUTH=false` chỉ để phát triển cục bộ.
+- **Rate limit (theo IP, không cần thư viện ngoài):** toàn bộ `/api` 300 yêu cầu/phút; ký số/tải lên 30/phút; `verify-pdf-signature` 20/phút; tra cứu theo diplomaId (`/api/diplomas/*`, kể cả tải file giải mã) 60/phút → làm chậm việc dò quét `diplomaId`. Chạy sau reverse proxy thì đặt `TRUST_PROXY=1`. Quá nguồn → HTTP 429 + `Retry-After`.
+- **Số hiệu văn bằng:** trang Phát hành có nút **“Sinh ngẫu nhiên”** (dạng `DHDL-2026-K7M4Q9XB`, ~40 bit entropy) và cảnh báo khi số hiệu tuần tự/toàn chữ số (vd `001234`) vì dễ bị dò `diplomaId`. Trang Nhập hàng loạt cũng báo số dòng có số hiệu yếu.
+- **Đối chiếu chữ ký EIP-191 đủ 9 dòng:** ngoài `fileHash/cid/issuer/status`, trình duyệt còn kiểm tra `diplomaId`, `contract`, `chain` và tiêu đề phiên bản của thông điệp khớp ngữ cảnh đang xem, để một chữ ký hợp lệ của văn bằng/contract/chuỗi khác không bị dùng lại.
+
+### Cài chứng thư tin cậy cho chữ ký PDF (X.509 tự cấp)
+
+Chứng thư PDF của trường là **tự cấp** (không do CA công cộng như Adobe AATL/EUTL bảo chứng) và chữ ký **chưa có dấu thời gian TSA** — đây là giới hạn của đồ án, không thể "sửa bằng code" nếu không mua chứng thư của CA. Cách dùng đúng:
+1. Nhà trường **công bố dấu vân tay SHA-256** của chứng thư ở kênh độc lập (website chính thức, văn bản giấy). Lấy giá trị hiện tại: `GET /api/pdf-cert/fingerprint` hoặc `openssl x509 -in backend/data/school-cert.cer -noout -fingerprint -sha256`.
+2. Người xác minh tải `dlu-school-cert.cer` (nút trên trang Phát hành hoặc `GET /api/pdf-cert`), **đối chiếu dấu vân tay** với giá trị công bố.
+3. Foxit Reader: *Protect → Trust Certificates → Add*; Adobe Acrobat: *Edit → Preferences → Signatures → Identities & Trusted Certificates → Trusted Certificates → Import*, tick *Use this certificate as a trusted root*. Khi đó dấu hỏi vàng chuyển sang xanh. Nếu không cài, lần đầu mở PDF vẫn thấy cảnh báo "không rõ người ký" — chữ ký toàn vẹn vẫn đúng, độ tin cậy cuối cùng dựa vào mã băm + chữ ký ECDSA trên Blockchain.
+4. Triển khai thật: thay `school-cert.p12` bằng chứng thư do CA tin cậy cấp (đặt `PDF_CERT_PATH` và `PDF_CERT_PASSWORD`, xem `backend/pdfSigner.js`) và bật TSA nếu cần chữ ký có giá trị lâu dài.
 
 ### Giới hạn của chữ ký số và cách giảm rủi ro (mới)
 
@@ -152,10 +167,10 @@ Vì hàm **xác minh** gọi thẳng vào RPC công khai của testnet (không q
 - Hàm `verify` là `view`, công khai, không tốn phí giao dịch cho bên xác minh.
 - File PDF không lưu trên server của bạn — chỉ lưu trên IPFS (qua Pinata); JWT của Pinata luôn nằm ở backend, không lộ ra frontend.
 - File được **mã hoá AES-256-GCM** (`backend/crypto.js`) trước khi đưa lên IPFS — CID trên IPFS tuy công khai nhưng nội dung là ciphertext, chỉ backend giải mã lại được, và chỉ giải mã được khi biết đúng `diplomaId` (tức biết đúng 5 trường định danh văn bằng, cùng điều kiện như gọi `verify()`).
-- Backend giới hạn dung lượng file (15MB), chỉ nhận đúng MIME type `application/pdf`, có middleware bắt lỗi để không crash khi nhận file sai định dạng.
+- Backend giới hạn dung lượng file (15MB), kiểm tra cả MIME type lẫn magic bytes `%PDF-`, có middleware bắt lỗi để không crash khi nhận file sai định dạng. Các API ghi (ký số/tải IPFS) yêu cầu chữ ký ví `ISSUER_ROLE`, toàn bộ `/api` có rate limit.
 - Sửa file dù chỉ 1 byte cũng làm SHA-256 hash thay đổi hoàn toàn → `verify` trả về không khớp, phát hiện được file giả mạo/chỉnh sửa.
 - Danh sách văn bằng (`totalDiplomas`/`getDiplomasPage`) đọc trực tiếp từ mảng lưu on-chain, không phụ thuộc `eth_getLogs` — vẫn đúng dù RPC node công khai không còn giữ log cũ ("pruned").
-- Chi phí giao dịch (gas) đo thực tế và toàn bộ 14 kịch bản kiểm thử (gồm cả `issueBatch`, phân trang): xem `BAO_CAO_KIEM_THU.md`.
+- Chi phí giao dịch (gas) đo thực tế và toàn bộ 53 test (17 hợp đồng, 24 backend, 12 frontend; gồm cả `issueBatch`, phân trang, xác thực ví, rate limit): xem `BAO_CAO_KIEM_THU.md`.
 
 ## Sự cố thường gặp
 
@@ -163,6 +178,8 @@ Vì hàm **xác minh** gọi thẳng vào RPC công khai của testnet (không q
 |---|---|---|
 | `Chưa cài đặt MetaMask` | Chưa cài extension | Cài tại metamask.io rồi tải lại trang |
 | Giao dịch báo lỗi quyền | Ví đang dùng không có `ISSUER_ROLE` | Nhờ admin cấp quyền, hoặc dùng đúng ví đã deploy contract |
-| Xác minh luôn trả về "Chưa phát hành" | Sai mã SV/mã ngành khi tra cứu (diplomaId tính từ 2 mã này) | Kiểm tra gõ đúng, không phân biệt hoa/thường vì đã tự động viết hoa |
+| Xác minh luôn trả về "Chưa phát hành" | Sai 1 trong 5 trường khi tra cứu (mã SV, mã ngành, năm TN, loại văn bằng, số hiệu — diplomaId tính từ cả 5) | Kiểm tra gõ đúng, không phân biệt hoa/thường vì đã tự động viết hoa |
+| Tải lên/ký số báo 401 hoặc 403 | Chưa ký xác thực bằng MetaMask, hết hạn, hoặc ví không có `ISSUER_ROLE` | Bấm lại và xác nhận popup ký của MetaMask; dùng ví có `ISSUER_ROLE`; kiểm tra đồng hồ máy |
+| Báo 429 | Gọi API quá nhanh (rate limit) | Chờ ~1 phút rồi thử lại |
 | Upload IPFS lỗi 502 | JWT Pinata sai/hết hạn | Tạo lại API key trên Pinata, cập nhật `backend/.env` |
 | Frontend không gọi được backend khi đã deploy | Sai `VITE_BACKEND_URL` hoặc CORS | Kiểm tra biến môi trường trên Vercel và `FRONTEND_ORIGIN` trên Render khớp domain thật |

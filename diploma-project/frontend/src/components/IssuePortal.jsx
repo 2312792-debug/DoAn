@@ -23,6 +23,7 @@ import {
   updateDiploma as updateDiplomaCall,
   describeTxError,
 } from "../utils/contract";
+import { generateRandomRefNumber, refNumberStrength } from "../utils/refNumber";
 import { uploadPdfToIpfs, signAndUploadPdfToIpfs, schoolCertDownloadUrl, downloadFile } from "../utils/pinataClient";
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -486,14 +487,32 @@ export default function IssuePortal({ account, isIssuer, connecting, connectWall
 
               <div className="field">
                 <label>Số hiệu văn bằng / Số vào sổ</label>
-                <input
-                  type="text"
-                  placeholder="VD: DHDL-2026-001234"
-                  value={refNumber}
-                  onChange={(e) =>
-                    setRefNumber(e.target.value)
-                  }
-                />
+                <div style={{ display: "flex", gap: 8 }}>
+                  <input
+                    type="text"
+                    style={{ flex: 1 }}
+                    placeholder="VD: DHDL-2026-K7M4Q9XB"
+                    value={refNumber}
+                    onChange={(e) =>
+                      setRefNumber(e.target.value)
+                    }
+                  />
+                  <button
+                    type="button"
+                    className="outline-action"
+                    title="Sinh số hiệu ngẫu nhiên (khó đoán) bằng bộ sinh số an toàn của trình duyệt"
+                    onClick={() => setRefNumber(generateRandomRefNumber(Number(gradYear) || CURRENT_YEAR))}
+                  >
+                    <RefreshCw size={14} strokeWidth={2} /> Sinh ngẫu nhiên
+                  </button>
+                </div>
+                {refNumberStrength(refNumber) === "weak" && (
+                  <p style={{ margin: "6px 0 0", fontSize: "0.82rem", color: "#b45309" }}>
+                    ⚠️ Số hiệu dạng tuần tự/toàn chữ số (vd 001234) dễ bị đoán: người biết mã SV, ngành, năm và loại bằng có thể
+                    thử lần lượt để dò ra diplomaId. Nên dùng số hiệu ngẫu nhiên (bấm “Sinh ngẫu nhiên”) và lưu lại số này
+                    vào hồ sơ để phát cho sinh viên.
+                  </p>
+                )}
               </div>
 
             </div>
@@ -617,6 +636,11 @@ export default function IssuePortal({ account, isIssuer, connecting, connectWall
                 </a>
                 <span style={{ fontSize: "0.85rem" }}>
                   Đây là bản phải phát cho sinh viên (mở bằng Foxit/Adobe Reader để xem Signature Properties). Mã băm trên Blockchain là của đúng file này.
+                  <br />
+                  <b>Lưu ý:</b> chứng thư X.509 này do nhà trường tự cấp (chưa có CA công cộng bảo chứng, chưa có dấu thời gian TSA), nên
+                  lần đầu mở PDF, Foxit/Adobe sẽ cảnh báo “không rõ người ký”. Hãy tải file .cer, nhập vào <i>Trusted Certificates</i> của
+                  trình đọc PDF (xem README mục “Cài chứng thư tin cậy”) và đối chiếu dấu vân tay (SHA-256) với thông báo chính thức của nhà trường.
+                  Độ tin cậy cuối cùng vẫn dựa vào mã băm + chữ ký ECDSA trên Blockchain.
                 </span>
               </div>
             )}

@@ -1,5 +1,6 @@
 import { ethers } from "ethers";
 import contractInfo from "../contractInfo.json";
+import { checkAttestationCore } from "./attestation";
 
 /**
  * Polygon Amoy (tuy RPC node, vd publicnode.com) nhieu luc doi hoi "gas tip cap" toi thieu
@@ -554,23 +555,42 @@ export async function setAttestationSigner(address) {
 }
 
 /**
- * Kiem tra chu ky NGAY TRONG TRINH DUYET (khong tin Backend): khoi phuc dia chi ky tu chu ky + thong diep.
- * officialInfo = ket qua cua getOfficialSigner(); neu bo trong thi chi dung VITE_SIGNER_ADDRESS (hanh vi cu).
- * officialOk === null nghia la KHONG co dia chi chinh thuc nao de doi chieu (giao dien phai canh bao, khong bao xanh).
+ * Tra ve ngu canh ma thong diep chu ky PHAI khop: diplomaId dang xem, dia chi contract cua website
+ * va chainId cua mang. Nho vay mot chu ky hop le cua van bang A / contract B / chuoi C khong the
+ * bi "dan" sang van bang khac de qua mat nguoi xem.
  */
-export function checkAttestation(att, chainData, officialInfo) {
-  const recovered = ethers.verifyMessage(att.message, att.signature);
-  const signatureOk = recovered.toLowerCase() === String(att.signer).toLowerCase();
-  const official = (officialInfo ? officialInfo.address : import.meta.env.VITE_SIGNER_ADDRESS || "").trim();
-  const officialSource = officialInfo ? officialInfo.source : official ? "env" : "none";
-  const officialOk = official ? recovered.toLowerCase() === official.toLowerCase() : null;
-  const statusText = Number(chainData.status) === 1 ? "Valid" : Number(chainData.status) === 2 ? "Revoked" : "Unknown";
-  const lines = att.message.split("\n");
-  const has = (l) => lines.includes(l);
-  const dataOk =
-    has(`fileHash:${String(chainData.fileHash).toLowerCase()}`) &&
-    has(`cid:${chainData.cid}`) &&
-    has(`issuer:${String(chainData.issuer).toLowerCase()}`) &&
-    has(`status:${statusText}`);
-  return { recovered, signatureOk, officialOk, officialSource, dataOk, official };
+export async function getExpectedAttestationContext(diplomaId) {
+  const net = await new ethers.JsonRpcProvider(contractInfo.rpcUrl).getNetwork();
+  return { diplomaId, contract: contractInfo.address, chainId: Number(net.chainId) };
+}
+
+/** Xem utils/attestation.js (checkAttestationCore) de biet cac dong duoc doi chieu. */
+export function checkAttestation(att, chainData, officialInfo, expected) {
+  return checkAttestationCore(att, chainData, officialInfo, expected, import.meta.env.VITE_SIGNER_ADDRESS || "");
+}
+
+// ===================== Xac thuc goi API ghi cua Backend (ky bang MetaMask) =====================
+// Backend chi nhan /api/upload va /api/sign-and-upload tu vi co ISSUER_ROLE / admin (xem backend/auth.js).
+// Ky 1 lan, dung lai trong ~8 phut (backend chap nhan 10 phut) de khong bat MetaMask hien popup moi lan.
+let authCache = null; // { address, ts, headers }
+export function buildAuthMessage({ chainId, contract, timestamp }) {
+  return ["DIPLOMA-API-AUTH v1", `chain:${chainId}`, `contract:${String(contract).toLowerCase()}`, `ts:${timestamp}`].join("\n");
+}
+export function clearAuthCache() {
+  authCache = null;
+}
+export async function getAuthHeaders() {
+  if (!window.ethereum) throw new Error("Chua cai dat MetaMask. Vui long cai MetaMask de tiep tuc.");
+  const provider = new ethers.BrowserProvider(window.ethereum);
+  await provider.send("eth_requestAccounts", []);
+  const signer = await provider.getSigner();
+  const address = await signer.getAddress();
+  const now = Math.floor(Date.now() / 1000);
+  if (authCache && authCache.address === address && now - authCache.ts < 480) return authCache.headers;
+  const net = await new ethers.JsonRpcProvider(contractInfo.rpcUrl).getNetwork();
+  const message = buildAuthMessage({ chainId: Number(net.chainId), contract: contractInfo.address, timestamp: now });
+  const signature = await signer.signMessage(message);
+  const headers = { "X-Auth-Address": address, "X-Auth-Timestamp": String(now), "X-Auth-Signature": signature };
+  authCache = { address, ts: now, headers };
+  return headers;
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { ShieldCheck, ShieldAlert, Download, Copy, Check, ExternalLink } from "lucide-react";
-import { getReadOnlyContract, fetchAttestationRecord, checkAttestation, getOfficialSigner, requestSync } from "../utils/contract";
+import { getReadOnlyContract, fetchAttestationRecord, checkAttestation, getOfficialSigner, getExpectedAttestationContext, requestSync } from "../utils/contract";
 
 /** Hien chu ky so cua nha truong cho 1 van bang va tu kiem tra ngay trong trinh duyet. */
 export default function SignaturePanel({ diplomaId }) {
@@ -14,16 +14,20 @@ export default function SignaturePanel({ diplomaId }) {
       try {
         let rec = await fetchAttestationRecord(diplomaId);
         // Dia chi ky CHINH THUC: uu tien doc tu Smart Contract (neu da dat), neu khong thi lay tu .env cua frontend.
-        const [chain, official] = await Promise.all([getReadOnlyContract().getDiploma(diplomaId), getOfficialSigner()]);
+        const [chain, official, expected] = await Promise.all([
+          getReadOnlyContract().getDiploma(diplomaId),
+          getOfficialSigner(),
+          getExpectedAttestationContext(diplomaId),
+        ]);
 
         // Neu DB chua kip dong bo su kien vua phat hanh/cap nhat/thu hoi -> yeu cau sync ngay roi doc lai 1 lan.
-        let chk = rec && rec.attestation ? checkAttestation(rec.attestation, chain, official) : null;
-        if (!rec || !rec.attestation || (chk && !chk.dataOk)) {
+        let chk = rec && rec.attestation ? checkAttestation(rec.attestation, chain, official, expected) : null;
+        if (!rec || !rec.attestation || (chk && (!chk.dataOk || chk.contextOk === false))) {
           await requestSync();
           const fresh = await fetchAttestationRecord(diplomaId);
           if (fresh && fresh.attestation) {
             rec = fresh;
-            chk = checkAttestation(rec.attestation, chain, official);
+            chk = checkAttestation(rec.attestation, chain, official, expected);
           }
         }
 
@@ -52,7 +56,7 @@ export default function SignaturePanel({ diplomaId }) {
   }
   const { rec, chk } = state;
   const isRevoked = rec.status === "Revoked" || Number(state.chain?.status) === 2;
-  const good = chk.signatureOk && chk.dataOk && chk.officialOk !== false;
+  const good = chk.signatureOk && chk.dataOk && chk.contextOk === true && chk.officialOk !== false;
   // Chu ky dung ve mat mat ma nhung KHONG co dia chi chinh thuc de doi chieu (officialOk === null):
   // khong duoc bao xanh, vi khi do ai tu ky bang khoa cua minh cung "hop le" nhu nhau.
   const unverified = good && chk.officialOk === null;
@@ -134,7 +138,8 @@ export default function SignaturePanel({ diplomaId }) {
       </p>
       <p>
         • Chữ ký đúng với địa chỉ ký: <b>{chk.signatureOk ? "Có" : "Không"}</b> · Khớp dữ liệu trên Blockchain (mã băm, CID,
-        người phát hành, trạng thái): <b>{chk.dataOk ? "Có" : "Không"}</b>
+        người phát hành, trạng thái): <b>{chk.dataOk ? "Có" : "Không"}</b> · Đúng văn bằng, đúng hợp đồng, đúng chuỗi
+        (diplomaId, contract, chain): <b>{chk.contextOk ? "Có" : "Không"}</b>
         {chk.officialOk === null ? null : (
           <>
             {" "}
