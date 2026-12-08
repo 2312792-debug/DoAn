@@ -14,7 +14,7 @@ diploma-project/
   backend/                        # Express — ký số PDF, mã hoá AES, giữ kín JWT Pinata; ghi API yêu cầu ví ISSUER_ROLE
   frontend/                       # React + ethers.js — Cổng xác minh + Cổng phát hành
   samples/                        # 6 file PDF văn bằng/chứng chỉ mẫu để demo/kiểm thử (xem samples/README.md)
-  BAO_CAO_KIEM_THU.md             # Báo cáo kiểm thử (53 test) + chi phí gas + kiểm thử bảo mật backend
+  BAO_CAO_KIEM_THU.md             # Báo cáo kiểm thử (62 test) + chi phí gas + kiểm thử bảo mật backend
   docker-compose.yml              # Chạy backend + frontend bằng 1 lệnh Docker
 ```
 
@@ -120,13 +120,13 @@ Cách thiết lập:
 2. Chạy Backend, đọc dòng log "Dia chi ky so CHINH THUC…" rồi dán địa chỉ đó vào `frontend/.env` → `VITE_SIGNER_ADDRESS=...` để giao diện cảnh báo khi chữ ký không phải của nhà trường. Nên công bố địa chỉ này công khai (website/văn bản của trường) để bên thứ ba đối chiếu.
 3. Backend cần đọc được `contractInfo.json` (mặc định `frontend/src/contractInfo.json`, hoặc đặt `CONTRACT_INFO_PATH`). Docker Compose đã gắn sẵn file này và thư mục `backend/data`.
 
-API của Backend: `GET /api/signer`, `GET /api/stats`, `GET /api/diplomas`, `GET /api/diplomas/:id/history`, `GET /api/diplomas/:id/record`, `POST /api/sync`, `GET /api/pdf-cert`, `GET /api/pdf-cert/fingerprint`, `POST /api/verify-pdf-signature` (công khai, có rate limit) và 2 API ghi `POST /api/upload`, `POST /api/sign-and-upload` (**phải có chữ ký ví ISSUER_ROLE**, xem mục dưới). Kiểm thử: `cd backend && npm test` (mã hoá 6 + chữ ký 4 + ký PDF 3 + xác thực/rate limit 11 = 24 test); `cd frontend && npm test` (12 test đối chiếu chữ ký + số hiệu).
+API của Backend: `GET /api/signer`, `GET /api/stats`, `GET /api/diplomas`, `GET /api/diplomas/:id/history`, `GET /api/diplomas/:id/record`, `POST /api/sync`, `GET /api/pdf-cert`, `GET /api/pdf-cert/fingerprint`, `POST /api/verify-pdf-signature` (công khai, có rate limit) và 2 API ghi `POST /api/upload`, `POST /api/sign-and-upload` (**phải có chữ ký ví ISSUER_ROLE**, xem mục dưới). Kiểm thử: `cd backend && npm test` (mã hoá 6 + chữ ký 4 + ký PDF 12 + xác thực/rate limit 11 = 33 test); `cd frontend && npm test` (12 test đối chiếu chữ ký + số hiệu).
 
 ### Xác thực API ghi và giới hạn tốc độ (mới)
 
 - **Ai gọi được `POST /api/upload` và `POST /api/sign-and-upload`?** Chỉ ví đang giữ `ISSUER_ROLE` (hoặc admin) trên Smart Contract. Frontend yêu cầu MetaMask ký 1 thông điệp ngắn `DIPLOMA-API-AUTH v1` (chain, contract, thời điểm) — **không tốn gas**, dùng lại ~8 phút, backend chấp nhận trong 10 phút (`AUTH_TTL_SEC`). Backend khôi phục địa chỉ từ chữ ký, gọi `hasRole(...)` trên contract (cache 60 giây) rồi mới nhận file; thiếu/sai/hết hạn → 401, ví không có quyền → 403. Biến `REQUIRE_ISSUER_AUTH=false` chỉ để phát triển cục bộ.
 - **Rate limit (theo IP, không cần thư viện ngoài):** toàn bộ `/api` 300 yêu cầu/phút; ký số/tải lên 30/phút; `verify-pdf-signature` 20/phút; tra cứu theo diplomaId (`/api/diplomas/*`, kể cả tải file giải mã) 60/phút → làm chậm việc dò quét `diplomaId`. Chạy sau reverse proxy thì đặt `TRUST_PROXY=1`. Quá nguồn → HTTP 429 + `Retry-After`.
-- **Số hiệu văn bằng:** trang Phát hành có nút **“Sinh ngẫu nhiên”** (dạng `DHDL-2026-K7M4Q9XB`, ~40 bit entropy) và cảnh báo khi số hiệu tuần tự/toàn chữ số (vd `001234`) vì dễ bị dò `diplomaId`. Trang Nhập hàng loạt cũng báo số dòng có số hiệu yếu.
+- **Số hiệu văn bằng:** là một phần của `diplomaId`; nếu đặt tuần tự (vd `001234`) thì người biết 4 trường còn lại có thể dò ra `diplomaId`. Nên dùng số hiệu có yếu tố khó đoán và giữ bản ghi số hiệu cho sinh viên.
 - **Đối chiếu chữ ký EIP-191 đủ 9 dòng:** ngoài `fileHash/cid/issuer/status`, trình duyệt còn kiểm tra `diplomaId`, `contract`, `chain` và tiêu đề phiên bản của thông điệp khớp ngữ cảnh đang xem, để một chữ ký hợp lệ của văn bằng/contract/chuỗi khác không bị dùng lại.
 
 ### Cài chứng thư tin cậy cho chữ ký PDF (X.509 tự cấp)
@@ -136,6 +136,13 @@ Chứng thư PDF của trường là **tự cấp** (không do CA công cộng n
 2. Người xác minh tải `dlu-school-cert.cer` (nút trên trang Phát hành hoặc `GET /api/pdf-cert`), **đối chiếu dấu vân tay** với giá trị công bố.
 3. Foxit Reader: *Protect → Trust Certificates → Add*; Adobe Acrobat: *Edit → Preferences → Signatures → Identities & Trusted Certificates → Trusted Certificates → Import*, tick *Use this certificate as a trusted root*. Khi đó dấu hỏi vàng chuyển sang xanh. Nếu không cài, lần đầu mở PDF vẫn thấy cảnh báo "không rõ người ký" — chữ ký toàn vẹn vẫn đúng, độ tin cậy cuối cùng dựa vào mã băm + chữ ký ECDSA trên Blockchain.
 4. Triển khai thật: thay `school-cert.p12` bằng chứng thư do CA tin cậy cấp (đặt `PDF_CERT_PATH` và `PDF_CERT_PASSWORD`, xem `backend/pdfSigner.js`) và bật TSA nếu cần chữ ký có giá trị lâu dài.
+
+### Vị trí và dữ liệu chữ ký số trong PDF
+
+- **Vị trí:** Backend không "dò" con dấu trong PDF. Chữ ký PKCS#7 luôn có hiệu lực trên **toàn bộ file**; vị trí chỉ là *vùng bấm* (widget trong suốt, không vẽ gì lên văn bằng) để người xem bấm vào thấy *Signature Properties*. Người phát hành **kéo chọn vùng trên bản xem trước của chính file PDF** (nút “Chọn vùng & lý do ký”; chọn nhanh góc phải/giữa/trái; trang cuối hoặc trang đầu; ghi nhớ theo trình duyệt) hoặc gọi API `POST /api/sign-and-upload` nhận trường `signaturePosition` = `right|left|center` hoặc JSON `{"page":"last|first|N","x":0.5,"y":0.62,"w":0.42,"h":0.28}` (tỉ lệ 0–1 so với trang, gốc trên-trái). Trang bị xoay được quy đổi tự động; giá trị sai trả HTTP 400 kèm thông báo.
+- **PDF đã có chữ ký:** bị từ chối (ký chồng sẽ làm hỏng chữ ký cũ) — hãy dùng bản gốc chưa ký.
+- **Đổi dữ liệu chữ ký (tên, email, thời hạn…):** xoá `backend/data/school-cert.p12` + `.cer` rồi chạy lại (hoặc dùng chứng thư do CA cấp qua `PDF_CERT_PATH`/`PDF_CERT_PASSWORD`). Chứng thư cũ vẫn xác nhận được văn bằng cũ nếu bạn copy file `.cer` của nó vào `backend/data/trusted-certs/` (hoặc liệt kê dấu vân tay SHA-256 trong `PDF_TRUSTED_FINGERPRINTS`). Thông tin hiện trong Signature Properties (tên người ký, lý do, nơi ký, liên hệ) chỉ **lý do ký** nhập được ngay trong màn hình chọn vùng (để trống = mặc định); tên người ký, nơi ký, liên hệ là cố định, đổi bằng `PDF_SIGN_NAME/CONTACT/REASON/LOCATION`, còn thông tin trong chứng thư bằng `PDF_CERT_ORG/OU/COUNTRY/YEARS` (xem `backend/.env.example`) — không cần sửa mã. Hệ thống tự bỏ dấu tiếng Việt khi ký.
+- **Cảnh báo:** nếu chưa đặt `PDF_CERT_PASSWORD`, backend in cảnh báo vì đang dùng mật khẩu mặc định trong mã nguồn. Trang Xác minh báo khi chứng thư đã hết hạn (chữ ký vẫn đúng vì thời điểm ký được neo bằng timestamp block).
 
 ### Giới hạn của chữ ký số và cách giảm rủi ro (mới)
 
@@ -170,7 +177,7 @@ Vì hàm **xác minh** gọi thẳng vào RPC công khai của testnet (không q
 - Backend giới hạn dung lượng file (15MB), kiểm tra cả MIME type lẫn magic bytes `%PDF-`, có middleware bắt lỗi để không crash khi nhận file sai định dạng. Các API ghi (ký số/tải IPFS) yêu cầu chữ ký ví `ISSUER_ROLE`, toàn bộ `/api` có rate limit.
 - Sửa file dù chỉ 1 byte cũng làm SHA-256 hash thay đổi hoàn toàn → `verify` trả về không khớp, phát hiện được file giả mạo/chỉnh sửa.
 - Danh sách văn bằng (`totalDiplomas`/`getDiplomasPage`) đọc trực tiếp từ mảng lưu on-chain, không phụ thuộc `eth_getLogs` — vẫn đúng dù RPC node công khai không còn giữ log cũ ("pruned").
-- Chi phí giao dịch (gas) đo thực tế và toàn bộ 53 test (17 hợp đồng, 24 backend, 12 frontend; gồm cả `issueBatch`, phân trang, xác thực ví, rate limit): xem `BAO_CAO_KIEM_THU.md`.
+- Chi phí giao dịch (gas) đo thực tế và toàn bộ 62 test (17 hợp đồng, 33 backend, 12 frontend; gồm cả `issueBatch`, phân trang, xác thực ví, rate limit): xem `BAO_CAO_KIEM_THU.md`.
 
 ## Sự cố thường gặp
 

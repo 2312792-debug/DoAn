@@ -10,7 +10,7 @@
 | `mau-chungchi-2312792-Java.pdf` | `2312792` | `7480201` | `2026` | Chứng chỉ | `DHDL-CC-2026-000501` | Chứng chỉ Java — phát hành cùng lúc với chứng chỉ Python bên dưới (cùng SV/ngành/năm/loại) |
 | `mau-chungchi-2312792-Python.pdf` | `2312792` | `7480201` | `2026` | Chứng chỉ | `DHDL-CC-2026-000502` | Chứng chỉ Python — minh hoạ 1 sinh viên có ≥2 chứng chỉ **trùng mã SV/ngành/năm/loại**, chỉ khác **số hiệu văn bằng** |
 
-**Lưu ý:** các số hiệu tuần tự ở bảng trên (`...001234`) chỉ để demo; giao diện sẽ cảnh báo số hiệu yếu. Khi vận hành thật hãy dùng số hiệu ngẫu nhiên (nút "Sinh ngẫu nhiên" ở Cổng phát hành).
+**Lưu ý:** các số hiệu tuần tự ở bảng trên (`...001234`) chỉ để demo. Khi vận hành thật nên dùng số hiệu khó đoán (có yếu tố ngẫu nhiên) vì số hiệu là một phần của `diplomaId`.
 
 **Lưu ý quan trọng:** phải nhập đúng cả 5 giá trị (mã SV, mã ngành, năm tốt nghiệp, loại văn bằng, **số hiệu văn bằng**) giống hệt lúc phát hành thì Xác minh/Cập nhật/Thu hồi mới tìm đúng bản ghi. Số hiệu văn bằng là trường quyết định tính duy nhất — cho phép 1 sinh viên có nhiều văn bằng/chứng chỉ trùng cả 4 trường còn lại (như 2 chứng chỉ Java/Python ở trên) mà không bị đụng `diplomaId`.
 

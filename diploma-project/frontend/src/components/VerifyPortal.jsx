@@ -22,7 +22,6 @@ import {
   explorerContractEventsUrl,
 } from "../utils/contract";
 import TransactionHistory from "./TransactionHistory";
-import SignaturePanel from "./SignaturePanel";
 import { verifyPdfEmbeddedSignature } from "../utils/pinataClient";
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -613,7 +612,13 @@ export default function VerifyPortal() {
                 {!result.pdfSig.hasSignature
                   ? "File PDF này không có chữ ký số X.509 nhúng bên trong."
                   : result.pdfSig.intact && result.pdfSig.matchesSchoolCert
-                  ? `Hợp lệ — Ký bởi ${result.pdfSig.signer} (${result.pdfSig.location || "VN"}), chưa bị chỉnh sửa sau khi ký.`
+                  ? `Hợp lệ — Ký bởi ${result.pdfSig.signer} (${result.pdfSig.location || "VN"}), chưa bị chỉnh sửa sau khi ký.` +
+                    (result.pdfSig.isCurrentCert === false
+                      ? " (Ký bằng chứng thư cũ của trường, vẫn nằm trong danh sách tin cậy.)"
+                      : "") +
+                    (result.pdfSig.certExpiredNow
+                      ? " Lưu ý: chứng thư đã hết hạn tại thời điểm xem; chữ ký vẫn đúng vì thời điểm ký được neo bằng timestamp block trên blockchain."
+                      : "")
                   : result.pdfSig.intact
                   ? `Chữ ký trong PDF do "${result.pdfSig.signer}" ký, KHÔNG khớp chứng thư số chính thức của trường.`
                   : "Chữ ký số bên trong file PDF đã bị hỏng hoặc tài liệu bị chỉnh sửa sau khi ký!"}
@@ -973,9 +978,6 @@ export default function VerifyPortal() {
       {/* History (chỉ hiển thị khi văn bằng có tồn tại trên chuỗi) */}
       {diplomaId && ((result && result.statusNum !== 0) || (lookupResult && lookupResult.statusNum !== 0)) && (
         <section className="history-section">
-          <SignaturePanel diplomaId={diplomaId} />
-
-
           <div className="section-heading">
             <div>
               <h3>Lịch sử Blockchain</h3>

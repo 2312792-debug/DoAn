@@ -2,7 +2,14 @@
 import assert from "assert";
 import { Wallet } from "ethers";
 import { checkAttestationCore } from "../src/utils/attestation.js";
-import { generateRandomRefNumber, refNumberStrength } from "../src/utils/refNumber.js";
+import {
+  regionFromDrag,
+  normalizeSelection,
+  serializeSelection,
+  describeSelection,
+  loadSelection,
+  DEFAULT_SELECTION,
+} from "../src/utils/signatureRegion.js";
 
 const signer = new Wallet("0x" + "11".repeat(32));
 const other = new Wallet("0x" + "22".repeat(32));
@@ -52,18 +59,22 @@ await test("ky bang khoa la -> officialOk = false", async () => {
 await test("khong co dia chi chinh thuc -> officialOk = null", async () => {
   assert.strictEqual(checkAttestationCore(await att(msg()), chain, { address: "", source: "none" }, expected).officialOk, null);
 });
-await test("so hieu ngau nhien: dung dinh dang, 200 gia tri khong trung, deu 'ok'", () => {
-  const seen = new Set();
-  for (let i = 0; i < 200; i++) {
-    const v = generateRandomRefNumber(2026);
-    assert.match(v, /^DHDL-2026-[A-HJ-NP-Z2-9]{8}$/);
-    assert.strictEqual(refNumberStrength(v), "ok");
-    seen.add(v);
-  }
-  assert.strictEqual(seen.size, 200);
+await test("keo chon vung chu ky: keo nguoc van dung, bi cat trong trang, vung qua nho -> null", () => {
+  const r = regionFromDrag({ x: 0.9, y: 0.8 }, { x: 0.5, y: 0.6 });
+  assert.deepStrictEqual(r, { x: 0.5, y: 0.6, w: 0.4, h: 0.2 });
+  const c = regionFromDrag({ x: 0.7, y: 0.7 }, { x: 1.4, y: 1.3 });
+  assert.deepStrictEqual(c, { x: 0.7, y: 0.7, w: 0.3, h: 0.3 });
+  assert.strictEqual(regionFromDrag({ x: 0.5, y: 0.5 }, { x: 0.52, y: 0.9 }), null);
+  assert.strictEqual(regionFromDrag({ x: 0.5, y: 0.5 }, { x: 0.9, y: 0.51 }), null);
 });
-await test("so hieu tuan tu / toan chu so / qua ngan -> 'weak'", () => {
-  for (const v of ["DHDL-2026-001234", "1", "12345", "ab-1", "DHDL-2026-12"]) assert.strictEqual(refNumberStrength(v), "weak", v);
-  assert.strictEqual(refNumberStrength(""), null);
+await test("luu/gui vung chu ky: chuoi JSON dung dinh dang backend, gia tri hong -> mac dinh", () => {
+  const sel = { page: "last", preset: null, x: 0.1, y: 0.7, w: 0.3, h: 0.2 };
+  assert.deepStrictEqual(JSON.parse(serializeSelection(sel)), { page: "last", x: 0.1, y: 0.7, w: 0.3, h: 0.2 });
+  assert.strictEqual(normalizeSelection({ x: 0.8, y: 0.1, w: 0.4, h: 0.2 }), null); // x + w > 1
+  assert.strictEqual(normalizeSelection({ x: "a", y: 0, w: 1, h: 1 }), null);
+  assert.deepStrictEqual(JSON.parse(serializeSelection({ x: 5 })), { page: "last", x: 0.5, y: 0.62, w: 0.42, h: 0.28 });
+  assert.deepStrictEqual(loadSelection(), DEFAULT_SELECTION); // khong co localStorage (Node) -> mac dinh
+  assert.match(describeSelection(DEFAULT_SELECTION), /Góc dưới bên phải/);
+  assert.match(describeSelection(sel), /tự chọn/);
 });
 console.log("=== frontend attestation tests done ===");

@@ -65,18 +65,29 @@ function useWalletRole() {
   const [checkingRole, setCheckingRole] = useState(false);
   const [connecting, setConnecting] = useState(false);
 
-  // Lang nghe MetaMask: doi tai khoan hoac doi mang deu cap nhat ngay,
-  // khong can nguoi dung bam lai nut "Ket noi" hay F5 trang.
+  // Lang nghe MetaMask: dung eth_accounts() (chuan EIP-1193, on dinh hon selectedAddress)
+  // va lang nghe accountsChanged / chainChanged de cap nhat ngay khong can F5.
   useEffect(() => {
+    let active = true;
     if (window.ethereum?.selectedAddress) {
       setAccount(window.ethereum.selectedAddress);
     }
+    window.ethereum
+      ?.request?.({ method: "eth_accounts" })
+      .then((accounts) => {
+        if (active && Array.isArray(accounts)) {
+          setAccount(accounts[0] || "");
+        }
+      })
+      .catch(() => {});
+
     const handleAccountsChanged = (accounts) => setAccount(accounts?.[0] || "");
     const handleChainChanged = () => window.location.reload();
 
     window.ethereum?.on?.("accountsChanged", handleAccountsChanged);
     window.ethereum?.on?.("chainChanged", handleChainChanged);
     return () => {
+      active = false;
       window.ethereum?.removeListener?.("accountsChanged", handleAccountsChanged);
       window.ethereum?.removeListener?.("chainChanged", handleChainChanged);
     };
@@ -95,11 +106,12 @@ function useWalletRole() {
     Promise.all([checkIsIssuer(account), checkIsAdmin(account)])
       .then(([issuer, admin]) => {
         if (cancelled) return;
-        setIsIssuer(issuer);
-        setIsAdmin(admin);
+        setIsIssuer(Boolean(issuer));
+        setIsAdmin(Boolean(admin));
       })
-      .catch(() => {
+      .catch((err) => {
         if (cancelled) return;
+        console.warn("Khong kiem tra duoc quyen vi:", err);
         setIsIssuer(false);
         setIsAdmin(false);
       })
@@ -319,7 +331,7 @@ function Dashboard({ onNavigate, account, isIssuer, isAdmin }) {
   const [stats, setStats] = useState(null);
   const [statsError, setStatsError] = useState("");
   const [statsLoading, setStatsLoading] = useState(true);
-  const [statsSource, setStatsSource] = useState("events"); // "events" | "onchain-fallback"
+  const [statsSource, setStatsSource] = useState("onchain-fallback"); // "events" | "onchain-fallback"
 
   // Danh sach van bang (chi Admin) - doc truc tiep tu on-chain (khong qua event log)
   const [listItems, setListItems] = useState([]);

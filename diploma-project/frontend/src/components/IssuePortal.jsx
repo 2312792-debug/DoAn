@@ -23,7 +23,7 @@ import {
   updateDiploma as updateDiplomaCall,
   describeTxError,
 } from "../utils/contract";
-import { generateRandomRefNumber, refNumberStrength } from "../utils/refNumber";
+import SignatureAreaPicker from "./SignatureAreaPicker";
 import { uploadPdfToIpfs, signAndUploadPdfToIpfs, schoolCertDownloadUrl, downloadFile } from "../utils/pinataClient";
 
 const CURRENT_YEAR = new Date().getFullYear();
@@ -487,32 +487,12 @@ export default function IssuePortal({ account, isIssuer, connecting, connectWall
 
               <div className="field">
                 <label>Số hiệu văn bằng / Số vào sổ</label>
-                <div style={{ display: "flex", gap: 8 }}>
-                  <input
-                    type="text"
-                    style={{ flex: 1 }}
-                    placeholder="VD: DHDL-2026-K7M4Q9XB"
-                    value={refNumber}
-                    onChange={(e) =>
-                      setRefNumber(e.target.value)
-                    }
-                  />
-                  <button
-                    type="button"
-                    className="outline-action"
-                    title="Sinh số hiệu ngẫu nhiên (khó đoán) bằng bộ sinh số an toàn của trình duyệt"
-                    onClick={() => setRefNumber(generateRandomRefNumber(Number(gradYear) || CURRENT_YEAR))}
-                  >
-                    <RefreshCw size={14} strokeWidth={2} /> Sinh ngẫu nhiên
-                  </button>
-                </div>
-                {refNumberStrength(refNumber) === "weak" && (
-                  <p style={{ margin: "6px 0 0", fontSize: "0.82rem", color: "#b45309" }}>
-                    ⚠️ Số hiệu dạng tuần tự/toàn chữ số (vd 001234) dễ bị đoán: người biết mã SV, ngành, năm và loại bằng có thể
-                    thử lần lượt để dò ra diplomaId. Nên dùng số hiệu ngẫu nhiên (bấm “Sinh ngẫu nhiên”) và lưu lại số này
-                    vào hồ sơ để phát cho sinh viên.
-                  </p>
-                )}
+                <input
+                  type="text"
+                  placeholder="VD: 0123456 hoặc DHDL-2026-000123"
+                  value={refNumber}
+                  onChange={(e) => setRefNumber(e.target.value)}
+                />
               </div>
 
             </div>
@@ -574,6 +554,7 @@ export default function IssuePortal({ account, isIssuer, connecting, connectWall
                 </span>
               </span>
             </label>
+            {embedPdfSig && <SignatureAreaPicker file={file} disabled={loading} />}
 
             <div className="issue-process-hint">
               <div>
@@ -808,6 +789,7 @@ export default function IssuePortal({ account, isIssuer, connecting, connectWall
               <input type="checkbox" checked={embedPdfSig} onChange={(e) => setEmbedPdfSig(e.target.checked)} />
               <span>Ký số PDF chuẩn X.509 / PKCS#7 vào file mới (cùng lựa chọn với tab Phát hành)</span>
             </label>
+            {embedPdfSig && <SignatureAreaPicker file={updFile} disabled={updLoading} />}
 
             <button
               className="issue-submit-btn update-btn"

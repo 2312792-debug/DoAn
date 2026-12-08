@@ -13,13 +13,22 @@ const TX_OVERRIDES = {
   maxFeePerGas: ethers.parseUnits("60", "gwei"),
 };
 
+let _readOnlyProvider = null;
+function getReadOnlyProvider() {
+  if (!_readOnlyProvider) {
+    _readOnlyProvider = new ethers.JsonRpcProvider(contractInfo.rpcUrl, undefined, {
+      staticNetwork: true,
+    });
+  }
+  return _readOnlyProvider;
+}
+
 /**
  * Contract instance CHI DOC (khong can vi) - dung cho trang Xac minh
  * de bat ky ai cung xac minh duoc, khong bat buoc cai MetaMask.
  */
 export function getReadOnlyContract() {
-  const provider = new ethers.JsonRpcProvider(contractInfo.rpcUrl);
-  return new ethers.Contract(contractInfo.address, contractInfo.abi, provider);
+  return new ethers.Contract(contractInfo.address, contractInfo.abi, getReadOnlyProvider());
 }
 
 /**
@@ -300,17 +309,17 @@ export async function getRegistryStats() {
  */
 export async function getRegistryStatsOnChain() {
   const contract = getReadOnlyContract();
-  const total = Number(await contract.totalDiplomas());
-  // Neu co so du lieu Backend khop voi tong tren chuoi thi dung luon (nhanh); lech/loi thi tinh tu chuoi.
-  await requestSync();
-  const dbStats = await apiGet("/api/stats", 5000).catch(() => null);
+  const total = Number(await withRetry(() => contract.totalDiplomas()));
+  // Dong bo nen khong chan hien thi; neu DB khop total thi dung ngay.
+  requestSync();
+  const dbStats = await apiGet("/api/stats", 3000).catch(() => null);
   if (dbStats && dbStats.total === total) {
     return { totalIssueEvents: total, validCount: dbStats.valid, revokedCount: dbStats.revoked, viaOnChainEnum: true };
   }
   const PAGE = 200;
   const offsets = [];
   for (let o = 0; o < total; o += PAGE) offsets.push(o);
-  const pages = await mapLimit(offsets, 4, (o) => contract.getDiplomasPage(o, PAGE));
+  const pages = await mapLimit(offsets, 4, (o) => withRetry(() => contract.getDiplomasPage(o, PAGE)));
   let validCount = 0;
   let revokedCount = 0;
   for (const [, items] of pages) {
@@ -367,9 +376,10 @@ export async function updateDiploma(diplomaId, newFileHash, newCid) {
  * Kiem tra 1 dia chi vi co dang giu ISSUER_ROLE hay khong (dung de an/hien nut tren UI).
  */
 export async function checkIsIssuer(address) {
+  if (!address) return false;
   const contract = getReadOnlyContract();
   const ISSUER_ROLE = ethers.keccak256(ethers.toUtf8Bytes("ISSUER_ROLE"));
-  return contract.hasRole(ISSUER_ROLE, address);
+  return withRetry(() => contract.hasRole(ISSUER_ROLE, address));
 }
 
 /**
@@ -380,7 +390,7 @@ export async function checkIsIssuer(address) {
 export async function checkIsAdmin(address) {
   if (!address) return false;
   const contract = getReadOnlyContract();
-  return contract.hasRole(ethers.ZeroHash, address);
+  return withRetry(() => contract.hasRole(ethers.ZeroHash, address));
 }
 
 /**
@@ -443,7 +453,7 @@ export function secureFileUrl(diplomaId, cid) {
  */
 export async function getDiplomasPage(offset, limit) {
   const contract = getReadOnlyContract();
-  const [ids, items] = await contract.getDiplomasPage(offset, limit);
+  const [ids, items] = await withRetry(() => contract.getDiplomasPage(offset, limit));
   return ids.map((id, i) => ({
     diplomaId: id,
     fileHash: items[i].fileHash,
@@ -456,7 +466,7 @@ export async function getDiplomasPage(offset, limit) {
 
 export async function getTotalDiplomas() {
   const contract = getReadOnlyContract();
-  return Number(await contract.totalDiplomas());
+  return Number(await withRetry(() => contract.totalDiplomas()));
 }
 
 /**

@@ -1,4 +1,6 @@
 import { getAuthHeaders, clearAuthCache } from "./contract";
+import { loadSelection, serializeSelection } from "./signatureRegion";
+import { loadInfo } from "./signatureInfo";
 
 const BACKEND_URL = import.meta.env.VITE_BACKEND_URL || "http://localhost:4000";
 
@@ -55,13 +57,15 @@ function base64ToPdfFile(base64, fileName) {
  * Signature Properties), roi tinh SHA-256 + ma hoa AES + day len IPFS.
  * Tra ve { cid, fileHash, signedFile }.
  */
-export async function signAndUploadPdfToIpfs(file, diplomaId) {
+export async function signAndUploadPdfToIpfs(file, diplomaId, selection = loadSelection()) {
   if (!diplomaId) {
     throw new Error("Thieu diplomaId khi ky so va tai file.");
   }
   const formData = new FormData();
   formData.append("file", file);
   formData.append("diplomaId", diplomaId);
+  formData.append("signaturePosition", serializeSelection(selection));
+  for (const [k, v] of Object.entries(loadInfo())) formData.append(k, v); // signerName, reason, location, contactInfo
 
   const res = await postAuthed("/api/sign-and-upload", formData);
 
@@ -75,6 +79,7 @@ export async function signAndUploadPdfToIpfs(file, diplomaId) {
     cid: data.cid,
     fileHash: data.fileHash,
     signedFile: base64ToPdfFile(data.signedPdfBase64, file.name),
+    signature: data.signature, // { page, rect } nơi đặt vùng bấm chữ ký
   };
 }
 

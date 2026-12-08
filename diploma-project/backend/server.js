@@ -7,7 +7,7 @@ const FormData = require("form-data");
 const crypto = require("crypto");
 const fs = require("fs");
 const { encryptBuffer, decryptBuffer } = require("./crypto");
-const { signPdfBuffer, inspectPdfSignature, loadOrCreateSchoolCert, CER_PATH } = require("./pdfSigner");
+const { signPdfWithInfo, inspectPdfSignature, loadOrCreateSchoolCert, CER_PATH } = require("./pdfSigner");
 const mountDbRoutes = require("./routes-db");
 const indexer = require("./indexer");
 const { Contract, JsonRpcProvider } = require("ethers");
@@ -183,10 +183,11 @@ app.post(
       return res.status(400).json({ error: "Thieu hoac sai dinh dang diplomaId (can bytes32 0x...)." });
     }
     try {
-      const signedPdf = await signPdfBuffer(req.file.buffer, {
+      const { signed: signedPdf, info: signatureInfo } = await signPdfWithInfo(req.file.buffer, {
         diplomaId,
         reason: req.body.reason,
-        location: req.body.location,
+        // Chi cho nguoi phat hanh ghi de "ly do ky"; ten/noi ky/lien he lay tu .env (PDF_SIGN_*), khong nhan tu client.
+        position: req.body.signaturePosition,
       });
       const fileHash = "0x" + crypto.createHash("sha256").update(signedPdf).digest("hex");
       const cid = await pinEncryptedToPinata(signedPdf, diplomaId);
@@ -194,6 +195,7 @@ app.post(
         cid,
         fileHash,
         signedPdfBase64: signedPdf.toString("base64"),
+        signature: signatureInfo,
       });
     } catch (err) {
       console.error("Loi ky so / upload PDF:", err.message);

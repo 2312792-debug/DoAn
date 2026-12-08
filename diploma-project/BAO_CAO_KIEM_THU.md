@@ -7,10 +7,10 @@ Cập nhật theo phiên bản mã nguồn hiện tại (có xác thực ví cho
 | Tầng | Lệnh chạy | Số test | Kết quả |
 |---|---|---|---|
 | Smart Contract | `npx hardhat test` | 17 | ✅ 17/17 PASS |
-| Backend | `cd backend && npm test` | 24 (mã hoá 6 + chữ ký EIP-191 4 + ký số PDF 3 + xác thực ví/rate limit 11) | ✅ 24/24 PASS |
-| Frontend | `cd frontend && npm test` | 12 (đối chiếu chữ ký 10 + số hiệu ngẫu nhiên 2) | ✅ 12/12 PASS |
+| Backend | `cd backend && npm test` | 33 (mã hoá 6 + chữ ký EIP-191 4 + ký số PDF 12 + xác thực ví/rate limit 11) | ✅ 33/33 PASS |
+| Frontend | `cd frontend && npm test` | 12 (đối chiếu chữ ký 10 + chọn vùng chữ ký 2) | ✅ 12/12 PASS |
 | Build frontend | `cd frontend && npm run build` | — | ✅ build thành công |
-| **Tổng** | | **53** | ✅ |
+| **Tổng** | | **62** | ✅ |
 
 Ghi chú: `hardhat test` chạy trên mạng Hardhat cục bộ (EVM mô phỏng đầy đủ, không cần testnet).
 
@@ -53,11 +53,11 @@ Trên Polygon Amoy testnet, gas price thấp nên chi phí quy đổi gần như
 
 ## 2. Backend
 
-### 2.1 Unit test (24/24 PASS)
+### 2.1 Unit test (33/33 PASS)
 
 - `test/crypto.test.js` (6): mã hoá/giải mã AES-256-GCM đúng `diplomaId`; 2 lần mã hoá cùng nội dung cho ciphertext khác nhau (IV ngẫu nhiên); sai `diplomaId` → lỗi, không trả dữ liệu rác; sửa 1 byte → bị phát hiện; thiếu `FILE_ENC_MASTER_KEY` → lỗi cấu hình rõ ràng; `diplomaId` sai định dạng → lỗi rõ ràng.
 - `test/signature.test.js` (4): chữ ký hợp lệ khớp địa chỉ chính thức; đổi 1 trường của thông điệp (CID) → không còn khớp; khoá ký khác → không khớp địa chỉ chính thức; trạng thái Revoked cho thông điệp khác Valid.
-- `test/pdfSigner.test.js` (3): PDF gốc chưa ký → `hasSignature=false`; ký PKCS#7 → toàn vẹn (`intact=true`) và xác định được vùng con dấu; sửa 1 byte sau khi ký → phát hiện hỏng chữ ký (`intact=false`).
+- `test/pdfSigner.test.js` (12): PDF gốc chưa ký → `hasSignature=false`; ký PKCS#7 → toàn vẹn (`intact=true`); sửa 1 byte sau khi ký → `intact=false`; chọn vị trí ký (trái/phải/tuỳ chỉnh) vẫn nguyên vẹn; vị trí sai (ngoài trang, preset lạ, trang không có) bị từ chối rõ ràng; quy đổi toạ độ khi trang xoay; **từ chối ký lại PDF đã có chữ ký**; PDF hỏng → lỗi 400 thân thiện; danh sách chứng thư tin cậy (chứng thư hiện tại + `trusted-certs/`); cờ `isCurrentCert`/`certExpiredNow`; thông tin chữ ký tuỳ chỉnh (bỏ dấu, cắt độ dài, mặc định); chứng thư mới lấy tên/tổ chức/quốc gia/thời hạn từ biến môi trường.
 - `test/auth.test.js` (11) — **mới**: không gửi header → 401; ví có `ISSUER_ROLE` + chữ ký đúng → 200; ví không có quyền → 403; giả danh (địa chỉ issuer, chữ ký của người khác) → 401; sửa timestamp sau khi ký → 401; chữ ký quá hạn (>10 phút) → 401; timestamp tương lai xa → 401; chữ ký cho contract/chain khác → 401; kết quả `hasRole` được cache (không gọi RPC mỗi request); rate limit vượt ngưỡng → 429 kèm `Retry-After`; sang cửa sổ thời gian mới thì dùng lại được.
 
 ### 2.2 Kiểm thử thủ công tầng HTTP (chạy lại trên bản hiện tại)
@@ -85,7 +85,7 @@ Trên Polygon Amoy testnet, gas price thấp nên chi phí quy đổi gần như
 - CID trên chuỗi khác thông điệp → `dataOk=false`;
 - không truyền ngữ cảnh → `contextOk=null` (giao diện không được báo xanh);
 - ký bằng khoá lạ → `officialOk=false`; không có địa chỉ chính thức → `officialOk=null` (cảnh báo vàng);
-- 200 số hiệu ngẫu nhiên đúng dạng `DHDL-<năm>-XXXXXXXX`, không trùng nhau, đều được đánh giá "đủ mạnh"; số hiệu tuần tự/toàn chữ số/quá ngắn bị đánh giá "yếu".
+- Kéo chọn vùng chữ ký (kéo ngược chiều vẫn đúng, bị cắt trong trang, vùng quá nhỏ bị bỏ); chuỗi JSON gửi Backend đúng định dạng, giá trị lưu hỏng thì về mặc định.
 
 `npm run build` (Vite) thành công.
 
@@ -99,7 +99,7 @@ Trên Polygon Amoy testnet, gas price thấp nên chi phí quy đổi gần như
 
 Các biện pháp giảm thiểu đã làm trong bản này:
 
-- ✅ Nút **"Sinh ngẫu nhiên"** số hiệu (`DHDL-2026-K7M4Q9XB`) ở trang Phát hành + cảnh báo khi số hiệu yếu (cả trang Nhập hàng loạt).
+- ✅ Chọn vùng chữ ký bằng cách kéo trên bản xem trước PDF + nhập lý do ký; chứng thư đổi thông tin bằng `.env`.
 - ✅ **Rate limit** theo IP: 60 lượt/phút cho `/api/diplomas/*` (gồm tải file giải mã), 30/phút cho ký số/tải lên, 20/phút cho kiểm tra chữ ký PDF, 300/phút toàn bộ `/api`.
 - Chưa làm (cần khi triển khai thật): rate limit ở tầng RPC/gateway; chính sách bắt buộc số hiệu ngẫu nhiên ở phía phòng đào tạo; tra cứu dữ liệu on-chain trực tiếp vẫn không thể giới hạn.
 
